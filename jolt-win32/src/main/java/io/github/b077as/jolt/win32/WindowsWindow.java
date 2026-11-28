@@ -2,6 +2,12 @@ package io.github.b077as.jolt.win32;
 
 import io.github.b077as.jolt.BlockedEvent;
 import io.github.b077as.jolt.CloseBehavior;
+import io.github.b077as.jolt.CloseDecision;
+import io.github.b077as.jolt.CrashEvent;
+import io.github.b077as.jolt.DownloadDecision;
+import io.github.b077as.jolt.DownloadRequest;
+import io.github.b077as.jolt.LoadFailure;
+import io.github.b077as.jolt.PageLoad;
 import io.github.b077as.jolt.ColorScheme;
 import io.github.b077as.jolt.ContextMenuInfo;
 import io.github.b077as.jolt.ContextMenuProvider;
@@ -28,6 +34,7 @@ import io.github.b077as.jolt.internal.PageRpc;
 import io.github.b077as.jolt.internal.PageFileDrop;
 import io.github.b077as.jolt.internal.ResourceService;
 import io.github.b077as.jolt.internal.SecurityGuard;
+import io.github.b077as.jolt.internal.WindowEvents;
 import io.github.b077as.jolt.internal.ffi.Native;
 
 import java.lang.foreign.Arena;
@@ -42,6 +49,8 @@ import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.function.Consumer;
+import java.util.function.Function;
+import java.util.function.Supplier;
 
 import static java.lang.foreign.ValueLayout.ADDRESS;
 import static java.lang.foreign.ValueLayout.JAVA_INT;
@@ -68,6 +77,7 @@ final class WindowsWindow implements WebWindow, NativeResourceHost, NativeDialog
     private static final String VIRTUAL_ORIGIN = SecurityPolicy.APP_ORIGIN;
     private static final int PERMISSION_STATE_ALLOW = 1; // COREWEBVIEW2_PERMISSION_STATE_ALLOW
     private static final int PERMISSION_STATE_DENY = 2; // COREWEBVIEW2_PERMISSION_STATE_DENY
+    private static final int MULTIPLE_AUTOMATIC_DOWNLOADS = 7; // COREWEBVIEW2_PERMISSION_KIND
     private static final int RESOURCE_CONTEXT_ALL = 0; // COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL
 
     private final WindowsApplication app;
@@ -75,6 +85,8 @@ final class WindowsWindow implements WebWindow, NativeResourceHost, NativeDialog
     private final int style;
     private volatile CloseBehavior closeBehavior = CloseBehavior.CLOSE;
     private final SecurityGuard guard;
+    private final WindowEvents events;
+    private final WindowsPageEvents pageEvents;
     private final MemorySegment hwnd;
     private final WindowsTaskbarButtons taskbarButtons;
     private final CompletableFuture<Void> ready = new CompletableFuture<>();
@@ -89,12 +101,20 @@ final class WindowsWindow implements WebWindow, NativeResourceHost, NativeDialog
     private MemorySegment webView = MemorySegment.NULL;
     private MemorySegment environment = MemorySegment.NULL; // borrowed from the application, which outlives the window
     private final Map<String, byte[]> served = new HashMap<>();
+    /** The Content-Security-Policy of the document in {@link #served}: the one in force when it was loaded. */
+    private String servedPolicy;
     private boolean resourceInterceptionInstalled;
     private ResourceService resourceService;
     private long documentCounter;
+    /** The path of the {@code loadHtml} document last asked for; null once something else was loaded. UI thread. */
+    private String htmlDocument;
+    /** Another path that document is served at: where it was when it was reloaded after changing its own address. */
+    private String htmlAlias;
     private MemorySegment bigIcon = MemorySegment.NULL;
     private MemorySegment smallIcon = MemorySegment.NULL;
     private boolean webViewReady;
+    /** Whether every download of this web view comes to {@link #pageEvents}. UI thread. */
+    private boolean downloadEventAdded;
     private boolean destroyed;
     /** The menu bar on the window, or null. UI thread. */
     private WindowsMenus.Built menuBar;
@@ -134,6 +154,8 @@ final class WindowsWindow implements WebWindow, NativeResourceHost, NativeDialog
         this.style = options.resizable() ? baseStyle
                 : baseStyle & ~(options.frameless() ? Win32.WS_MAXIMIZEBOX : Win32.WS_MAXIMIZEBOX | Win32.WS_THICKFRAME);
         this.guard = new SecurityGuard(options.security(), app::dispatch);
+        this.events = new WindowEvents(app::dispatch, guard);
+        this.pageEvents = new WindowsPageEvents(events, app::dispatch);
 
         // An owner (not a parent: the style is not WS_CHILD) keeps this window in front of it, minimizes with it and takes it
         // down when it is destroyed. A closed owner, or one from another application, is ignored.
@@ -189,7 +211,10 @@ final class WindowsWindow implements WebWindow, NativeResourceHost, NativeDialog
 
     @Override
     public void loadUrl(String url) {
-        whenReady(() -> navigate(WebView2Abi.ICoreWebView2.NAVIGATE, url));
+        whenReady(() -> {
+            htmlDocument = htmlAlias = null;
+            navigate(WebView2Abi.ICoreWebView2.NAVIGATE, url);
+        });
     }
 
     @Override
@@ -207,6 +232,7 @@ final class WindowsWindow implements WebWindow, NativeResourceHost, NativeDialog
 public boolean loadResources(ResourceService service) {
     whenReady(() -> {
         resourceService = service;
+        htmlDocument = htmlAlias = null;
         installResourceInterception();
         navigate(WebView2Abi.ICoreWebView2.NAVIGATE, VIRTUAL_ORIGIN + service.startPath());
     });
@@ -630,7 +656,7 @@ public CompletableFuture<String> eval(String script) {
             } else if (Win32.isIconic(hwnd)) {
                 Win32.showWindow(hwnd, Win32.SW_RESTORE);
             }
-            Win32.setForegroundWindow(hwnd);
+            Win32.bringToFront(hwnd);
         });
     }
 
@@ -1122,7 +1148,114 @@ public CompletableFuture<String> eval(String script) {
         app.dispatch(this::destroyNow);
     }
 
+    @Override
+    public void onCloseRequest(Supplier<CloseDecision> handler) {
+        events.onCloseRequest(handler);
+    }
+
+    @Override
+    public void requestClose() {
+        app.dispatch(() -> {
+            if (!destroyed) {
+                closeRequested();
+            }
+        });
+    }
+
+    @Override
+    public void onLoad(Consumer<PageLoad> listener) {
+        events.onLoad(listener);
+    }
+
+    @Override
+    public void onLoadFailed(Consumer<LoadFailure> listener) {
+        events.onLoadFailed(listener);
+    }
+
+    @Override
+    public void reload() {
+        whenReady(this::reloadNow);
+    }
+
+    @Override
+    public void onCrash(Consumer<CrashEvent> listener) {
+        events.onCrash(listener);
+    }
+
+    @Override
+    public void setReloadOnCrash(boolean reload) {
+        events.setReloadOnCrash(reload);
+    }
+
+    @Override
+    public void onDownload(Function<DownloadRequest, DownloadDecision> handler) {
+        events.onDownload(handler);
+    }
+
     // ---- UI thread ----
+
+    /** The user, or the page, asks for the window to be closed. */
+    private void closeRequested() {
+        if (closeBehavior == CloseBehavior.HIDE && !closing) {
+            Win32.showWindow(hwnd, Win32.SW_HIDE); // the application lives on, for example in the tray
+        } else if (closing || !events.interceptClose(this::destroyNow)) {
+            destroyNow();
+        }
+    }
+
+    private void reloadNow() {
+        if (htmlDocument != null) {
+            // the page may have changed its own address (history.pushState), where there would be nothing to reload
+            String source = readUri(webView, WebView2Abi.ICoreWebView2.GET_SOURCE);
+            if (source != null && source.startsWith(VIRTUAL_ORIGIN + "/")) {
+                htmlAlias = virtualPath(source);
+            }
+        }
+        Com.callChecked("Reload", webView, WebView2Abi.ICoreWebView2.RELOAD, Com.HR_VOID);
+    }
+
+    private void onNavigationCompleted(MemorySegment sender, MemorySegment args) {
+        pageEvents.navigationCompleted(args);
+    }
+
+    private void onDownloadStarting(MemorySegment sender, MemorySegment args) {
+        pageEvents.downloadStarting(args);
+    }
+
+    private void onProcessFailed(MemorySegment sender, MemorySegment args) {
+        WindowsPageEvents.AfterCrash after = pageEvents.processFailed(args);
+        if (after == WindowsPageEvents.AfterCrash.NOTHING) {
+            return;
+        }
+        JoltException gone = new JoltException("the web page process ended");
+        for (CompletableFuture<?> future : new ArrayList<>(inflight)) {
+            future.completeExceptionally(gone);
+        }
+        if (after == WindowsPageEvents.AfterCrash.RELOAD) {
+            app.dispatch(() -> { // not inside the event
+                if (!destroyed) {
+                    reloadNow();
+                }
+            });
+        } else if (after == WindowsPageEvents.AfterCrash.WEB_VIEW_LOST) {
+            app.environmentLost(environment);
+        }
+    }
+
+    /** Ends the page's process the way a crash would. For tests. */
+    void crashPageProcess() {
+        whenReady(() -> {
+            ComHandler[] handler = new ComHandler[1];
+            handler[0] = ComHandler.hrPtr(WebView2Abi.ICoreWebView2CallDevToolsProtocolMethodCompletedHandler.IID,
+                    (hr, json) -> handler[0].release(), app::deferFree);
+            try (Arena arena = Arena.ofConfined()) {
+                if (Com.call(webView, WebView2Abi.ICoreWebView2.CALL_DEV_TOOLS_PROTOCOL_METHOD, Com.HR_PTR_PTR_PTR,
+                        Native.allocWide(arena, "Page.crash"), Native.allocWide(arena, "{}"), handler[0].object) < 0) {
+                    handler[0].release();
+                }
+            }
+        });
+    }
 
     /** Destroys the native window now; used by the application on shutdown. */
     void destroyNow() {
@@ -1251,11 +1384,7 @@ public CompletableFuture<String> eval(String script) {
                 return taskbarButtons.onCommand(wParam) ? 0L : null;
             }
             case Win32.WM_CLOSE -> {
-                if (closeBehavior == CloseBehavior.HIDE && !closing) {
-                    Win32.showWindow(hwnd, Win32.SW_HIDE); // the application lives on, for example in the tray
-                } else {
-                    Win32.destroyWindow(hwnd);
-                }
+                closeRequested();
                 return 0L;
             }
             case Win32.WM_DESTROY -> {
@@ -1273,6 +1402,7 @@ public CompletableFuture<String> eval(String script) {
         int command = maximizeOnFirstShow ? Win32.SW_SHOWMAXIMIZED : Win32.SW_SHOW;
         maximizeOnFirstShow = false;
         Win32.showWindow(hwnd, command);
+        Win32.bringToFront(hwnd); // otherwise a click elsewhere during startup leaves the window hidden behind others
         Win32.updateWindow(hwnd);
         // WM_SHOWWINDOW arrives before the window has its final position and size (maximizing changes both), so tell the web
         // view again now that they are settled.
@@ -1572,11 +1702,16 @@ public CompletableFuture<String> eval(String script) {
             addEvent(WebView2Abi.ICoreWebView2.ADD_WEB_MESSAGE_RECEIVED, ComHandler.ptrPtr(
                     WebView2Abi.ICoreWebView2WebMessageReceivedEventHandler.IID, this::onWebMessage, app::deferFree));
             addEvent(WebView2Abi.ICoreWebView2.ADD_WINDOW_CLOSE_REQUESTED, ComHandler.ptrPtr(
-                    WebView2Abi.ICoreWebView2WindowCloseRequestedEventHandler.IID, (sender, args) -> close(), app::deferFree));
+                    WebView2Abi.ICoreWebView2WindowCloseRequestedEventHandler.IID, (sender, args) -> requestClose(), app::deferFree));
             addEvent(WebView2Abi.ICoreWebView2.ADD_NAVIGATION_STARTING, ComHandler.ptrPtr(
-                    WebView2Abi.ICoreWebView2NavigationStartingEventHandler.IID, this::onNavigationStarting, app::deferFree));
+                    WebView2Abi.ICoreWebView2NavigationStartingEventHandler.IID, this::onTopNavigationStarting, app::deferFree));
             addEvent(WebView2Abi.ICoreWebView2.ADD_FRAME_NAVIGATION_STARTING, ComHandler.ptrPtr(
-                    WebView2Abi.ICoreWebView2NavigationStartingEventHandler.IID, this::onNavigationStarting, app::deferFree));
+                    WebView2Abi.ICoreWebView2NavigationStartingEventHandler.IID, this::onFrameNavigationStarting, app::deferFree));
+            addEvent(WebView2Abi.ICoreWebView2.ADD_NAVIGATION_COMPLETED, ComHandler.ptrPtr(
+                    WebView2Abi.ICoreWebView2NavigationCompletedEventHandler.IID, this::onNavigationCompleted, app::deferFree));
+            addEvent(WebView2Abi.ICoreWebView2.ADD_PROCESS_FAILED, ComHandler.ptrPtr(
+                    WebView2Abi.ICoreWebView2ProcessFailedEventHandler.IID, this::onProcessFailed, app::deferFree));
+            addDownloadEvent();
             addEvent(WebView2Abi.ICoreWebView2.ADD_NEW_WINDOW_REQUESTED, ComHandler.ptrPtr(
                     WebView2Abi.ICoreWebView2NewWindowRequestedEventHandler.IID, this::onNewWindowRequested, app::deferFree));
             addEvent(WebView2Abi.ICoreWebView2.ADD_PERMISSION_REQUESTED, ComHandler.ptrPtr(
@@ -1641,6 +1776,17 @@ public CompletableFuture<String> eval(String script) {
                         Com.release(settings3);
                     }
                 }
+                // No browser suggestions: saved addresses, emails, card data and password save prompts are
+                // browser features, not part of an app (ICoreWebView2Settings4, older runtimes lack it: ignore).
+                MemorySegment settings4 = Com.queryInterface(settings, IID_SETTINGS4);
+                if (settings4 != null && !settings4.equals(MemorySegment.NULL)) {
+                    try {
+                        Com.call(settings4, SETTINGS4_PUT_IS_PASSWORD_AUTOSAVE_ENABLED, Com.HR_INT, 0);
+                        Com.call(settings4, SETTINGS4_PUT_IS_GENERAL_AUTOFILL_ENABLED, Com.HR_INT, 0);
+                    } finally {
+                        Com.release(settings4);
+                    }
+                }
             } finally {
                 Com.release(settings);
             }
@@ -1651,6 +1797,11 @@ public CompletableFuture<String> eval(String script) {
     private static final String IID_SETTINGS3 = "fdb5ab74-af33-4854-84f0-0a631deb5eba";
     private static final int SETTINGS3_PUT_ARE_BROWSER_ACCELERATOR_KEYS_ENABLED = 24;
 
+    /** {@code ICoreWebView2Settings4}: slots 25/26 PasswordAutosave get/put, 27/28 GeneralAutofill get/put. */
+    private static final String IID_SETTINGS4 = "cb56846c-4168-4d53-b04f-03b6d6796ff2";
+    private static final int SETTINGS4_PUT_IS_PASSWORD_AUTOSAVE_ENABLED = 26;
+    private static final int SETTINGS4_PUT_IS_GENERAL_AUTOFILL_ENABLED = 28;
+
     private void addEvent(int addSlot, ComHandler handler) {
         handlers.add(handler);
         try (Arena arena = Arena.ofConfined()) {
@@ -1659,12 +1810,41 @@ public CompletableFuture<String> eval(String script) {
         }
     }
 
-    /** Top-level and frame navigations; also covers redirects and links. Cancelled unless the policy allows the target. */
-    private void onNavigationStarting(MemorySegment sender, MemorySegment args) {
-        String uri = readUri(args, WebView2Abi.ICoreWebView2NavigationStartingEventArgs.GET_URI);
-        if (!guard.allowNavigation(uri)) {
-            Com.call(args, WebView2Abi.ICoreWebView2NavigationStartingEventArgs.PUT_CANCEL, Com.HR_INT, 1);
+    /** Downloads arrived with {@code ICoreWebView2_4} (runtimes since 2020). */
+    private void addDownloadEvent() {
+        MemorySegment webView4 = Com.queryInterface(webView, WebView2Abi.ICoreWebView2_4.IID);
+        if (webView4.equals(MemorySegment.NULL)) {
+            LOG.log(System.Logger.Level.WARNING, "this WebView2 runtime is too old for Jolt to control downloads");
+            return;
         }
+        try (Arena arena = Arena.ofConfined()) {
+            ComHandler handler = ComHandler.ptrPtr(WebView2Abi.ICoreWebView2DownloadStartingEventHandler.IID,
+                    this::onDownloadStarting, app::deferFree);
+            handlers.add(handler);
+            Com.callChecked("add_DownloadStarting", webView4, WebView2Abi.ICoreWebView2_4.ADD_DOWNLOAD_STARTING,
+                    Com.HR_PTR_PTR, handler.object, arena.allocate(JAVA_LONG));
+            downloadEventAdded = true;
+        } finally {
+            Com.release(webView4);
+        }
+    }
+
+    private void onTopNavigationStarting(MemorySegment sender, MemorySegment args) {
+        String uri = readUri(args, WebView2Abi.ICoreWebView2NavigationStartingEventArgs.GET_URI);
+        pageEvents.navigationStarting(args, uri, allowNavigation(args, uri));
+    }
+
+    private void onFrameNavigationStarting(MemorySegment sender, MemorySegment args) {
+        allowNavigation(args, readUri(args, WebView2Abi.ICoreWebView2NavigationStartingEventArgs.GET_URI));
+    }
+
+    /** Top-level and frame navigations; also covers redirects and links. Cancelled unless the policy allows the target. */
+    private boolean allowNavigation(MemorySegment args, String uri) {
+        if (guard.allowNavigation(uri)) {
+            return true;
+        }
+        Com.call(args, WebView2Abi.ICoreWebView2NavigationStartingEventArgs.PUT_CANCEL, Com.HR_INT, 1);
+        return false;
     }
 
     private void onNewWindowRequested(MemorySegment sender, MemorySegment args) {
@@ -1676,7 +1856,13 @@ public CompletableFuture<String> eval(String script) {
 
     private void onPermissionRequested(MemorySegment sender, MemorySegment args) {
         String uri = readUri(args, WebView2Abi.ICoreWebView2PermissionRequestedEventArgs.GET_URI);
-        io.github.b077as.jolt.Permission kind = permissionOf(args);
+        int requested = permissionKindOf(args);
+        if (requested == MULTIPLE_AUTOMATIC_DOWNLOADS && downloadEventAdded && events.judgesDownloads()) {
+            // asked before a page's second download without a click; refusing here would keep it from onDownload
+            answerPermission(args, PERMISSION_STATE_ALLOW);
+            return;
+        }
+        io.github.b077as.jolt.Permission kind = permissionOf(requested);
         if (guard.grants(uri, kind)) {
             // named in the SecurityPolicy for our own content: answer here, so the web view neither asks nor remembers a "no"
             answerPermission(args, PERMISSION_STATE_ALLOW);
@@ -1702,19 +1888,24 @@ public CompletableFuture<String> eval(String script) {
         }
     }
 
-    /** The permission a request is for, or {@code null} for a kind {@link io.github.b077as.jolt.Permission} has no name for. */
-    private static io.github.b077as.jolt.Permission permissionOf(MemorySegment args) {
+    /** The {@code COREWEBVIEW2_PERMISSION_KIND} a request is for; 0 (unknown) if it cannot be read. */
+    private static int permissionKindOf(MemorySegment args) {
         try (Arena arena = Arena.ofConfined()) {
             MemorySegment out = arena.allocate(java.lang.foreign.ValueLayout.JAVA_INT);
             if (Com.call(args, WebView2Abi.ICoreWebView2PermissionRequestedEventArgs.GET_PERMISSION_KIND, Com.HR_PTR, out) < 0) {
-                return null;
+                return 0;
             }
-            return switch (out.get(java.lang.foreign.ValueLayout.JAVA_INT, 0)) { // COREWEBVIEW2_PERMISSION_KIND
-                case 1 -> io.github.b077as.jolt.Permission.MICROPHONE;
-                case 2 -> io.github.b077as.jolt.Permission.CAMERA;
-                default -> null;
-            };
+            return out.get(java.lang.foreign.ValueLayout.JAVA_INT, 0);
         }
+    }
+
+    /** The permission a request is for, or {@code null} for a kind {@link io.github.b077as.jolt.Permission} has no name for. */
+    private static io.github.b077as.jolt.Permission permissionOf(int kind) {
+        return switch (kind) { // COREWEBVIEW2_PERMISSION_KIND
+            case 1 -> io.github.b077as.jolt.Permission.MICROPHONE;
+            case 2 -> io.github.b077as.jolt.Permission.CAMERA;
+            default -> null;
+        };
     }
 
     /** A string property of an event-args object ({@code LPWSTR*} out parameter), or {@code null} if it cannot be read. */
@@ -1918,6 +2109,9 @@ public CompletableFuture<String> eval(String script) {
         String path = "/doc/" + (++documentCounter) + ".html";
         served.clear();
         served.put(path, html.getBytes(StandardCharsets.UTF_8));
+        htmlDocument = path;
+        htmlAlias = null;
+        servedPolicy = guard.policy().htmlContentSecurityPolicy();
         installResourceInterception();
         navigate(WebView2Abi.ICoreWebView2.NAVIGATE, VIRTUAL_ORIGIN + path);
     }
@@ -1944,15 +2138,16 @@ public CompletableFuture<String> eval(String script) {
         ResourceRequests.Incoming request = ResourceRequests.read(args,
                 resourceService != null ? resourceService.maxBody() : ResourceService.MAX_BODY);
         String uri = request == null ? null : request.uri();
-        String path = uri == null || !uri.startsWith(VIRTUAL_ORIGIN) ? "" : uri.substring(VIRTUAL_ORIGIN.length());
-        int cut = indexOfAny(path, '?', '#');
-        if (cut >= 0) {
-            path = path.substring(0, cut);
-        }
-        byte[] document = served.get(path);
+        String path = uri == null || !uri.startsWith(VIRTUAL_ORIGIN) ? "" : virtualPath(uri);
+        byte[] document = served.get(htmlAlias != null && htmlAlias.equals(path) ? htmlDocument : path);
         if (document != null) {
-            ResourceRequests.respond(environment, args, 200,
-                    Map.of("Content-Type", "text/html; charset=utf-8", "Cache-Control", "no-store"), document);
+            Map<String, String> headers = new HashMap<>();
+            headers.put("Content-Type", "text/html; charset=utf-8");
+            headers.put("Cache-Control", "no-store");
+            if (servedPolicy != null) {
+                headers.put("Content-Security-Policy", servedPolicy);
+            }
+            ResourceRequests.respond(environment, args, 200, headers, document);
         } else if (resourceService != null && request != null && uri.startsWith(VIRTUAL_ORIGIN)) {
             serveResource(args, request);
         } else {
@@ -1993,6 +2188,13 @@ public CompletableFuture<String> eval(String script) {
                         Com.release(args);
                     }
                 }));
+    }
+
+    /** The path of an address under the virtual origin, without query and fragment. */
+    private static String virtualPath(String uri) {
+        String path = uri.substring(VIRTUAL_ORIGIN.length());
+        int cut = indexOfAny(path, '?', '#');
+        return cut < 0 ? path : path.substring(0, cut);
     }
 
     private static int indexOfAny(String s, char a, char b) {
@@ -2080,6 +2282,7 @@ public CompletableFuture<String> eval(String script) {
         ready.completeExceptionally(closed); // no-op if already completed
 
         if (!controller.equals(MemorySegment.NULL)) {
+            pageEvents.windowClosing();
             Com.call(controller, WebView2Abi.ICoreWebView2Controller.CLOSE, Com.HR_VOID);
             Com.release(webView);
             Com.release(controller);
