@@ -73,7 +73,7 @@ Add the API and both backends; each one only activates on its own OS.
 ```xml
 <properties>
   <maven.compiler.release>25</maven.compiler.release>
-  <jolt.version>0.5.0</jolt.version>
+  <jolt.version>0.5.1</jolt.version>
 </properties>
 
 <dependencies>
@@ -98,9 +98,9 @@ Add the API and both backends; each one only activates on its own OS.
 Gradle:
 
 ```kotlin
-implementation("io.github.b077as:jolt-core:0.5.0")
-implementation("io.github.b077as:jolt-win32:0.5.0")
-implementation("io.github.b077as:jolt-linux:0.5.0")
+implementation("io.github.b077as:jolt-core:0.5.1")
+implementation("io.github.b077as:jolt-win32:0.5.1")
+implementation("io.github.b077as:jolt-linux:0.5.1")
 ```
 
 Run Java with `--enable-native-access=ALL-UNNAMED`, or put `Enable-Native-Access: ALL-UNNAMED` in your jar manifest
@@ -159,19 +159,22 @@ await jolt.call('notes.add', { text: 'Buy milk' });
 jolt.onEvent('notes.changed', (count) => (badge.textContent = count));
 ```
 
-Errors, cancellation, progress, streaming results, interceptors, annotated controllers and generated TypeScript types are in
-[docs/rpc.md](docs/rpc.md).
+`Rpc` also has errors (`RpcException`), cancellation and progress (`RpcCall`), streaming results (`jolt.stream`), interceptors,
+annotated controllers and generated TypeScript types (`rpc.writeTypeScript`).
 
 ## Everything else
 
-| I want to... | Read |
+| I want to... | Use |
 | --- | --- |
-| Serve a multi-file frontend, answer requests from Java (forms, htmx, `fetch`), handle uploads | [docs/frontend.md](docs/frontend.md) |
-| Send binary data between the page and Java | [Channels](docs/rpc.md#binary-data-channels) |
-| Set the window's size and position, go frameless with a custom title bar, pick files, accept dropped files, show notifications, open more windows | [docs/windows.md](docs/windows.md) |
-| Add a tray icon, taskbar extras, a menu bar, a context menu, a global hotkey, print to PDF | [docs/desktop-integration.md](docs/desktop-integration.md) |
-| Use Spring Boot | [docs/spring-boot.md](docs/spring-boot.md) |
-| Package the app, or make installs update themselves | [docs/packaging.md](docs/packaging.md) |
+| Serve a multi-file frontend, answer requests from Java (forms, htmx, `fetch`), handle uploads | `window.loadResources`, `Router` |
+| Send binary data between the page and Java | `window.openChannel` |
+| Set the window's size and position, or go frameless with a custom title bar | `WindowOptions` |
+| Pick files, accept dropped files, show notifications, open more windows | `window.dialogs()`, `onFileDrop`, `app.notify`, `enableOpenWindow` |
+| Add a tray icon, a menu bar, a context menu, a global hotkey | `app.createTray`, `setMenuBar`, `setContextMenu`, `app.registerHotkey` |
+| Show progress and buttons on the taskbar, print to PDF | `setTaskbarProgress`, `setTaskbarButtons`, `printToPdf` |
+| Know when a page fails or crashes, ask before closing, save on shutdown, handle downloads | `onLoadFailed`, `onCrash`, `onCloseRequest`, `app.onSessionEnd`, `onDownload` |
+| Use Spring Boot | `jolt-spring-boot-starter`, `JoltSpringApplication.run` |
+| Package the app, or make installs update themselves | `jpackage`, or [jpack](https://github.com/B077AS/jpack) |
 | Keep passwords and tokens in the OS keystore | [below](#saving-passwords-and-tokens-jolt-credentials) |
 
 ## Security
@@ -186,11 +189,15 @@ The page can call everything you register with `onMessage`, so each window has a
 | New windows | `window.open` and `target=_blank` are refused | `withBlockNewWindows` |
 | Permissions | Camera, microphone, location and similar are denied | `withDenyPermissions`; allow microphone/camera for your own pages with `withGrantedPermissions(Permission.MICROPHONE)` |
 | Bridge in frames | `window.jolt` exists only in the top-level page | `withBridgeInSubframes` |
+| Downloads | Refused unless the window has an `onDownload` handler | `withBlockDownloads` |
+| Content-Security-Policy | Your pages load nothing from other hosts; with `loadResources`, no inline scripts either | `withContentSecurityPolicy` |
 
 ```java
 WindowOptions.defaults().withSecurity(SecurityPolicy.standard().withTrustedOrigins("http://localhost:5173"));
 window.setSecurity(window.security().withLockNavigation(false));       // change it any time
-window.onBlocked(event -> openInSystemBrowser(event.url()));           // called after something was blocked
+window.onBlocked(event -> {                                            // called after something was blocked
+    if (event.kind() == BlockedEvent.Kind.NAVIGATION) openInSystemBrowser(event.url());
+});
 ```
 
 - `loadUrl` to another site is blocked unless you trust its origin.

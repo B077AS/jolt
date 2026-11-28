@@ -6,6 +6,54 @@ this file says when they do.
 
 The latest version is the one on [Maven Central](https://central.sonatype.com/artifact/io.github.b077as/jolt-core).
 
+## 0.5.1 - 2026-11-28
+
+### Added
+- **TypeScript declarations: null-marking.** A record component can now be required without an annotation on every one: mark the record,
+  a class around it, its package or its module `@NullMarked` (JSpecify), and only the `@Nullable` components stay `name?: T | null`.
+  `@NullUnmarked` cancels it (the closest marker wins). Annotations are still matched by simple name, so there is no new dependency,
+  and a type-use `@Nullable` / `@NonNull` (JSpecify's) is read too. Lombok's `@NonNull` has no effect (it is not kept at run
+  time). Tested: `NullMarkedTypeScriptTest` (4).
+- **Load events:** `WebWindow.onLoad` (`PageLoad`) and `onLoadFailed` (`LoadFailure`: HTTP status 400 or more, host not found,
+  connection, timeout, certificate, other), and `WebWindow.reload()`.
+- **Web process crashes:** `onCrash` (`CrashEvent`) and `setReloadOnCrash` (at most three reloads a minute). Pending `eval`
+  results fail when the page's process ends.
+- **Close requests:** `onCloseRequest` returns a `CloseDecision` (allow, cancel, or a future) when the user, a frameless title
+  bar or `window.close()` asks to close the window; `requestClose()` does the same from Java. `close()` and `quit()` do not ask.
+- **Session end:** `Application.onSessionEnd` for a Windows sign-out or shutdown, and for termination signals.
+- **Downloads:** `onDownload` returns a `DownloadDecision` (deny, save to a path, or a path chosen later). Suggested file names
+  are made safe. New: `BlockedEvent.Kind.DOWNLOAD`, `SecurityPolicy.withBlockDownloads`.
+- **Content-Security-Policy** on your own content: `SecurityPolicy.DEFAULT_APP_CSP` for `loadResources` (both transports) and
+  `DEFAULT_HTML_CSP` for `loadHtml`; `withContentSecurityPolicy`, `withAppContentSecurityPolicy`,
+  `withHtmlContentSecurityPolicy`. A request handler's own header wins. On Linux the source that lets binary channels connect
+  (`ws://127.0.0.1:*`) also lets a page send HTTP requests to 127.0.0.1.
+
+### Changed
+- **Breaking: pages served with `loadResources` can no longer use inline scripts, `onclick="..."` attributes or `eval`**, and
+  neither `loadResources` nor `loadHtml` content can load anything from other hosts, unless the policy is changed.
+- **Breaking: downloads are refused** unless the window has an `onDownload` handler or `blockDownloads` is off. Before, the web
+  view handled them by itself.
+- **Breaking:** `SecurityPolicy` has three more record components and lost its six-argument constructor. `WebWindow` and
+  `Application` have new methods an implementation of your own must provide.
+- The page's `window.close()` now behaves like the close button: with `CloseBehavior.HIDE` it hides the window.
+- **No autofill suggestions on Windows.** The web view no longer offers saved addresses, emails or card data in form fields and no longer
+  offers to save passwords (WebView2 `IsGeneralAutofillEnabled` and `IsPasswordAutosaveEnabled` are off). WebKitGTK has no such feature,
+  so Linux is unchanged. Runtimes older than the setting keep their default. Not covered by a test (the suggestion pop-up is a separate OS
+  window); only that every window still opens and renders.
+
+### Fixed
+- **Windows: the window opens in front.** If you clicked into another application while an app was starting, Windows refused to
+  give the new window the foreground, so it opened behind everything and only its taskbar button flashed. The window now forces itself to
+  the front when it first appears (and on `focus()`).
+- `jolt.frame.close()` and the ready-made title bar's close button destroyed a window set to `CloseBehavior.HIDE` instead of
+  hiding it.
+- **Linux: the app's own files can be downloaded** with the default in-app transport. WebKitGTK cannot download from the
+  `jolt://app` scheme (an attachment, a file it cannot show and `<a download>` did nothing), so Jolt saves these itself,
+  through `onDownload` like any other download. As with every answer of that transport, the file is held in memory. For
+  `<a download>` the request handler receives a plain `GET`.
+  Not covered: a frame inside the page that navigates to an attachment; a link inside a frame is, but gets the name from
+  the answer or the address, not from `download`.
+
 ## 0.5.0 - 2026-11-20
 
 ### Added
