@@ -105,6 +105,10 @@ final class WindowsWindow implements WebWindow, NativeResourceHost, NativeDialog
     private boolean resourceInterceptionInstalled;
     private ResourceService resourceService;
     private long documentCounter;
+    /** The path of the {@code loadHtml} document last asked for; null once something else was loaded. UI thread. */
+    private String htmlDocument;
+    /** Another path that document is served at: where it was when it was reloaded after changing its own address. */
+    private String htmlAlias;
     private MemorySegment bigIcon = MemorySegment.NULL;
     private MemorySegment smallIcon = MemorySegment.NULL;
     private boolean webViewReady;
@@ -204,7 +208,10 @@ final class WindowsWindow implements WebWindow, NativeResourceHost, NativeDialog
 
     @Override
     public void loadUrl(String url) {
-        whenReady(() -> navigate(WebView2Abi.ICoreWebView2.NAVIGATE, url));
+        whenReady(() -> {
+            htmlDocument = htmlAlias = null;
+            navigate(WebView2Abi.ICoreWebView2.NAVIGATE, url);
+        });
     }
 
     @Override
@@ -222,6 +229,7 @@ final class WindowsWindow implements WebWindow, NativeResourceHost, NativeDialog
 public boolean loadResources(ResourceService service) {
     whenReady(() -> {
         resourceService = service;
+        htmlDocument = htmlAlias = null;
         installResourceInterception();
         navigate(WebView2Abi.ICoreWebView2.NAVIGATE, VIRTUAL_ORIGIN + service.startPath());
     });
@@ -1193,6 +1201,13 @@ public CompletableFuture<String> eval(String script) {
     }
 
     private void reloadNow() {
+        if (htmlDocument != null) {
+            // the page may have changed its own address (history.pushState), where there would be nothing to reload
+            String source = readUri(webView, WebView2Abi.ICoreWebView2.GET_SOURCE);
+            if (source != null && source.startsWith(VIRTUAL_ORIGIN + "/")) {
+                htmlAlias = virtualPath(source);
+            }
+        }
         Com.callChecked("Reload", webView, WebView2Abi.ICoreWebView2.RELOAD, Com.HR_VOID);
     }
 
@@ -2079,6 +2094,8 @@ public CompletableFuture<String> eval(String script) {
         String path = "/doc/" + (++documentCounter) + ".html";
         served.clear();
         served.put(path, html.getBytes(StandardCharsets.UTF_8));
+        htmlDocument = path;
+        htmlAlias = null;
         servedPolicy = guard.policy().htmlContentSecurityPolicy();
         installResourceInterception();
         navigate(WebView2Abi.ICoreWebView2.NAVIGATE, VIRTUAL_ORIGIN + path);
@@ -2106,12 +2123,8 @@ public CompletableFuture<String> eval(String script) {
         ResourceRequests.Incoming request = ResourceRequests.read(args,
                 resourceService != null ? resourceService.maxBody() : ResourceService.MAX_BODY);
         String uri = request == null ? null : request.uri();
-        String path = uri == null || !uri.startsWith(VIRTUAL_ORIGIN) ? "" : uri.substring(VIRTUAL_ORIGIN.length());
-        int cut = indexOfAny(path, '?', '#');
-        if (cut >= 0) {
-            path = path.substring(0, cut);
-        }
-        byte[] document = served.get(path);
+        String path = uri == null || !uri.startsWith(VIRTUAL_ORIGIN) ? "" : virtualPath(uri);
+        byte[] document = served.get(htmlAlias != null && htmlAlias.equals(path) ? htmlDocument : path);
         if (document != null) {
             Map<String, String> headers = new HashMap<>();
             headers.put("Content-Type", "text/html; charset=utf-8");
@@ -2160,6 +2173,13 @@ public CompletableFuture<String> eval(String script) {
                         Com.release(args);
                     }
                 }));
+    }
+
+    /** The path of an address under the virtual origin, without query and fragment. */
+    private static String virtualPath(String uri) {
+        String path = uri.substring(VIRTUAL_ORIGIN.length());
+        int cut = indexOfAny(path, '?', '#');
+        return cut < 0 ? path : path.substring(0, cut);
     }
 
     private static int indexOfAny(String s, char a, char b) {

@@ -23,6 +23,7 @@ import io.github.b077as.jolt.WindowOptions;
 import io.github.b077as.jolt.internal.BlobBodyShim;
 import io.github.b077as.jolt.internal.BridgeScript;
 import io.github.b077as.jolt.internal.ClipboardData;
+import io.github.b077as.jolt.internal.DownloadNameScript;
 import io.github.b077as.jolt.internal.FileDragProtocol;
 import io.github.b077as.jolt.internal.FileDropProtocol;
 import io.github.b077as.jolt.internal.FrameProtocol;
@@ -44,6 +45,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -68,6 +70,7 @@ final class LinuxWindow implements WebWindow, NativeResourceHost, NativeDialogHo
     private final SecurityGuard guard;
     private final WindowEvents events;
     private final GtkPageEvents pageEvents;
+    private final GtkAppDownloads appDownloads;
     /** What {@code loadHtml} last showed, so that it can be shown again; null once something else was loaded. UI thread. */
     private String loadedHtml;
     private final CompletableFuture<Void> ready = new CompletableFuture<>();
@@ -115,6 +118,7 @@ final class LinuxWindow implements WebWindow, NativeResourceHost, NativeDialogHo
         this.guard = new SecurityGuard(options.security(), app::dispatch);
         this.events = new WindowEvents(app::dispatch, guard);
         this.pageEvents = new GtkPageEvents(events);
+        this.appDownloads = new GtkAppDownloads(pageEvents);
 
         window = Gtk.windowNew();
         Gtk.windowSetTitle(window, options.title());
@@ -224,14 +228,15 @@ final class LinuxWindow implements WebWindow, NativeResourceHost, NativeDialogHo
             if (!destroyed) {
                 // load_html has no response headers, so the Content-Security-Policy goes into the document
                 loadedHtml = HtmlPolicy.inject(html, guard.policy().htmlContentSecurityPolicy());
-                showLoadedHtml();
+                showLoadedHtml(SecurityPolicy.APP_ORIGIN + "/");
             }
         });
     }
 
-    private void showLoadedHtml() {
+    /** @param address the address the document gets, on a real origin the policy can recognise */
+    private void showLoadedHtml(String address) {
         pageEvents.applicationLoads();
-        Gtk.loadHtml(webView, loadedHtml, SecurityPolicy.APP_ORIGIN + "/"); // a real origin the policy can recognise
+        Gtk.loadHtml(webView, loadedHtml, address);
     }
 
     @Override
@@ -247,9 +252,20 @@ final class LinuxWindow implements WebWindow, NativeResourceHost, NativeDialogHo
         String uri = Gtk.webViewUri(webView);
         boolean forgotten = uri == null || uri.isEmpty(); // so it is after the web process ended
         String page = forgotten ? pageEvents.committedUri() : uri;
-        // WebKit would reload a load_html document by fetching its made-up address, so it is handed the document again
-        if (loadedHtml != null && (SecurityPolicy.APP_ORIGIN + "/").equals(page)) {
-            showLoadedHtml();
+        // WebKit would reload a load_html document by fetching its made-up address, so it is handed the document again.
+        // The page may have changed that address itself (a fragment, history.pushState); it keeps the one it has.
+        if (loadedHtml != null && page != null && page.startsWith(SecurityPolicy.APP_ORIGIN + "/")) {
+            if (forgotten || page.indexOf('#') < 0) {
+                showLoadedHtml(page);
+            } else {
+                // loading the address being shown, fragment and all, only scrolls to the fragment: leave it first
+                String html = loadedHtml;
+                eval("history.replaceState(null, '', '/jolt-reload'); 0").whenComplete((result, failure) -> app.dispatch(() -> {
+                    if (!destroyed && html.equals(loadedHtml)) { // nothing else was loaded meanwhile
+                        showLoadedHtml(page);
+                    }
+                }));
+            }
             return;
         }
         pageEvents.applicationLoads();
@@ -363,6 +379,8 @@ final class LinuxWindow implements WebWindow, NativeResourceHost, NativeDialogHo
             app.ensureResourceScheme();
             // WebKitGTK aborts the process on a request body that holds a Blob; the script sends bytes instead (see BlobBodyShim)
             Gtk.addUserScript(contentManager, BlobBodyShim.script(GtkResources.ORIGIN));
+            // downloads from this scheme are saved by Jolt, which has to be told the name a link gives them
+            Gtk.addUserScript(contentManager, DownloadNameScript.script(GtkResources.ORIGIN));
             guard.set(guard.policy().withTrustedOrigins(GtkResources.ORIGIN));
             loadedHtml = null;
             pageEvents.applicationLoads();
@@ -900,6 +918,10 @@ final class LinuxWindow implements WebWindow, NativeResourceHost, NativeDialogHo
      */
     boolean onDecidePolicy(MemorySegment decision, int type) {
         if (type == Gtk.POLICY_DECISION_RESPONSE) {
+            String address = GtkPageEvents.mainResponseUri(decision);
+            if (GtkAppDownloads.isAppAddress(address)) {
+                return appDownloads.saveInstead(decision, address);
+            }
             return GtkPageEvents.downloadInstead(decision);
         }
         if (type != Gtk.POLICY_DECISION_NAVIGATION_ACTION && type != Gtk.POLICY_DECISION_NEW_WINDOW_ACTION) {
@@ -1051,6 +1073,10 @@ final class LinuxWindow implements WebWindow, NativeResourceHost, NativeDialogHo
         if (!guard.allowMessageFrom(source)) {
             return;
         }
+        if (DownloadNameScript.isNameMessage(text)) {
+            appDownloads.nameReported(text);
+            return; // never reaches the application's message listeners
+        }
         if (FrameProtocol.isFrameMessage(text)) {
             if (options.frameless()) {
                 FrameProtocol.handle(text, this);
@@ -1100,6 +1126,9 @@ final class LinuxWindow implements WebWindow, NativeResourceHost, NativeDialogHo
                 .thenAccept(response -> app.dispatch(() -> {
                     try {
                         if (!destroyed) {
+                            if (String.valueOf(incoming.headers().get("accept")).startsWith("text/html")) { // a navigation
+                                appDownloads.answering(incoming.uri(), response);
+                            }
                             GtkResources.respond(request, response.status(), response.headers(), head ? new byte[0] : response.body());
                         }
                     } catch (RuntimeException e) {
@@ -1108,6 +1137,30 @@ final class LinuxWindow implements WebWindow, NativeResourceHost, NativeDialogHo
                         Gtk.unref(request);
                     }
                 }));
+    }
+
+    /**
+     * WebKit started a download. One from the app's own scheme would fail, so it is cancelled and Jolt fetches and saves
+     * the file instead.
+     *
+     * @return whether that is the case
+     */
+    boolean takeOverDownload(MemorySegment download) {
+        String url = GtkPageEvents.downloadUri(download);
+        if (destroyed || !GtkAppDownloads.isAppAddress(url)) {
+            return false;
+        }
+        GtkPageEvents.cancel(download);
+        ResourceService service = resourceService;
+        if (service != null) {
+            service.serveAsyncFollowingRedirects("GET", url, Map.of("accept", "*/*"), new byte[0])
+                    .thenAccept(response -> app.dispatch(() -> {
+                        if (!destroyed) {
+                            appDownloads.save(url, response);
+                        }
+                    }));
+        }
+        return true;
     }
 
     void onDestroyed() {

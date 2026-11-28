@@ -411,7 +411,9 @@ final class LinuxApplication implements Application {
         long webView = GtkPageEvents.webViewOf(download);
         for (Map.Entry<Long, LinuxWindow> entry : windows.entrySet()) {
             if (webView != 0 && entry.getValue().nativeWebView().address() == webView) {
-                Gtk.connect(download, "decide-destination", Callbacks.DECIDE_DESTINATION, MemorySegment.ofAddress(entry.getKey()));
+                if (!entry.getValue().takeOverDownload(download)) {
+                    Gtk.connect(download, "decide-destination", Callbacks.DECIDE_DESTINATION, MemorySegment.ofAddress(entry.getKey()));
+                }
                 return;
             }
         }

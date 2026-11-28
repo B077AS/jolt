@@ -3,9 +3,11 @@ package io.github.b077as.jolt.linux;
 import io.github.b077as.jolt.CrashEvent;
 import io.github.b077as.jolt.DownloadRequest;
 import io.github.b077as.jolt.LoadFailure;
+import io.github.b077as.jolt.internal.DownloadFiles;
 import io.github.b077as.jolt.internal.WindowEvents;
 import io.github.b077as.jolt.internal.ffi.Native;
 
+import java.io.IOException;
 import java.lang.foreign.Arena;
 import java.lang.foreign.FunctionDescriptor;
 import java.lang.foreign.MemorySegment;
@@ -40,6 +42,8 @@ final class GtkPageEvents {
     private static final int NETWORK_ERROR_TRANSPORT = 300;
     private static final int NETWORK_ERROR_CANCELLED = 302;
     private static final int POLICY_ERROR_INTERRUPTED = 102;
+    /** GUserDirectory */
+    private static final int USER_DIRECTORY_DOWNLOAD = 2;
     /** GIOErrorEnum */
     private static final int IO_ERROR_TIMED_OUT = 24;
     private static final int IO_ERROR_HOST_NOT_FOUND = 31;
@@ -73,6 +77,10 @@ final class GtkPageEvents {
             FunctionDescriptor.of(JAVA_INT, ADDRESS));
     private static final MethodHandle DECISION_DOWNLOAD = h(WEBKIT, "webkit_policy_decision_download",
             FunctionDescriptor.ofVoid(ADDRESS));
+    private static final MethodHandle RESPONSE_URI = h(WEBKIT, "webkit_uri_response_get_uri",
+            FunctionDescriptor.of(ADDRESS, ADDRESS));
+    private static final MethodHandle USER_SPECIAL_DIR = h(GLIB, "g_get_user_special_dir",
+            FunctionDescriptor.of(ADDRESS, JAVA_INT));
     private static final MethodHandle DOWNLOAD_GET_WEB_VIEW = h(WEBKIT, "webkit_download_get_web_view",
             FunctionDescriptor.of(ADDRESS, ADDRESS));
     private static final MethodHandle DOWNLOAD_GET_REQUEST = h(WEBKIT, "webkit_download_get_request",
@@ -242,6 +250,25 @@ final class GtkPageEvents {
         return true;
     }
 
+    /** The address a response policy decision of the main document is about; null for any other resource. */
+    static String mainResponseUri(MemorySegment decision) {
+        if ((int) call(DECISION_MAIN_FRAME, decision) == 0) {
+            return null;
+        }
+        return text(RESPONSE_URI, pointer(DECISION_GET_RESPONSE, decision));
+    }
+
+    /** Whether the web view can show what a response policy decision is about. */
+    static boolean mimeTypeSupported(MemorySegment decision) {
+        return (int) call(DECISION_MIME_SUPPORTED, decision) != 0;
+    }
+
+    /** The address {@code download} is for, or an empty string. */
+    static String downloadUri(MemorySegment download) {
+        MemorySegment request = pointer(DOWNLOAD_GET_REQUEST, download);
+        return request.equals(MemorySegment.NULL) ? "" : text(REQUEST_GET_URI, request);
+    }
+
     /** The address of the web view that started {@code download}, 0 if none. */
     static long webViewOf(MemorySegment download) {
         return pointer(DOWNLOAD_GET_WEB_VIEW, download).address();
@@ -257,8 +284,7 @@ final class GtkPageEvents {
      * @return false to let it choose (the user's download folder), true if that is taken care of here
      */
     boolean decideDestination(MemorySegment download, String suggestedName) {
-        MemorySegment webRequest = pointer(DOWNLOAD_GET_REQUEST, download);
-        String url = webRequest.equals(MemorySegment.NULL) ? "" : text(REQUEST_GET_URI, webRequest);
+        String url = downloadUri(download);
         MemorySegment response = pointer(DOWNLOAD_GET_RESPONSE, download);
         String mime = "";
         long total = -1;
@@ -311,6 +337,55 @@ final class GtkPageEvents {
                 Gtk.unref(download);
             }
         }
+    }
+
+    // ---- downloads Jolt saves itself (see GtkAppDownloads) ----
+
+    /** Has a download whose content is already here decided about, and writes it where the answer says. */
+    void save(DownloadRequest request, byte[] content) {
+        HeldContent held = new HeldContent(request, content);
+        switch (events.download(request, held::answer)) {
+            case DENY -> { }
+            case ASK -> waitingDownloads.add(held.refuse); // the answer is queued, so it cannot come before this
+            case WEB_VIEW_DEFAULT -> {
+                // what the web view does by itself: a new file in the user's download folder
+                String directory = Gtk.readUtf8(pointer(USER_SPECIAL_DIR, USER_DIRECTORY_DOWNLOAD));
+                Path folder = directory != null ? Path.of(directory) : Path.of(System.getProperty("user.home"), "Downloads");
+                inBackground(request, () -> DownloadFiles.addTo(folder, request.fileName(), content));
+            }
+        }
+    }
+
+    /** Content waiting for the application to say where it goes. */
+    private final class HeldContent {
+        private final DownloadRequest request;
+        private final byte[] content;
+        private final Runnable refuse = () -> answer(Optional.empty());
+
+        HeldContent(DownloadRequest request, byte[] content) {
+            this.request = request;
+            this.content = content;
+        }
+
+        void answer(Optional<Path> destination) {
+            if (waitingDownloads.remove(refuse)) { // else already answered, or the window is gone
+                destination.ifPresent(file -> inBackground(request, () -> DownloadFiles.replace(file, content)));
+            }
+        }
+    }
+
+    private interface Write {
+        void run() throws IOException;
+    }
+
+    private static void inBackground(DownloadRequest request, Write write) {
+        Thread.ofVirtual().name("jolt-download").start(() -> {
+            try {
+                write.run();
+            } catch (IOException | RuntimeException e) {
+                LOG.log(System.Logger.Level.ERROR, "saving the download of " + request.url() + " failed", e);
+            }
+        });
     }
 
     /** The window is closing: downloads still waiting for an answer are refused. */

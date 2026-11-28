@@ -1,6 +1,7 @@
 package io.github.b077as.jolt.contract;
 
 import com.sun.net.httpserver.HttpServer;
+import io.github.b077as.jolt.AppRequest;
 import io.github.b077as.jolt.AppResources;
 import io.github.b077as.jolt.AppResponse;
 import io.github.b077as.jolt.BlockedEvent;
@@ -252,6 +253,40 @@ public abstract class LifecycleContract {
         assertEquals(List.of("here", "here"), messages);
     }
 
+    /** The ways a page changes its own address without loading anything. */
+    private static final List<String> ADDRESS_CHANGES =
+            List.of("location.hash = 'part'", "history.pushState({}, '', '/some/route?q=1')", "history.replaceState({}, '', '/other')");
+
+    @Test
+    public void reloadShowsAnHtmlPageAgainAfterItChangedItsOwnAddress() {
+        for (String change : ADDRESS_CHANGES) {
+            List<String> messages = new ArrayList<>();
+            List<LoadFailure> failures = new CopyOnWriteArrayList<>();
+            runApp(30, app -> {
+                WebWindow window = app.createWindow(small());
+                window.onLoadFailed(failure -> {
+                    failures.add(failure);
+                    window.close();
+                });
+                window.onMessage(message -> {
+                    messages.add(message);
+                    if (messages.size() == 1) {
+                        window.eval(change + "; location.href").thenRun(() -> later(app, 300, window::reload));
+                    } else if (messages.size() == 2) {
+                        window.reload(); // and once more, from where it now is
+                    } else {
+                        window.close();
+                    }
+                });
+                window.loadHtml("<script>window.jolt.postMessage(location.pathname + location.search + location.hash)</script>");
+            });
+            assertTrue(failures.isEmpty(), change + ": " + failures);
+            assertEquals(3, messages.size(), change + ": " + messages);
+            assertEquals(messages.get(1), messages.get(2), change);
+            assertFalse(messages.get(0).equals(messages.get(1)), change + " should have been kept by the reload: " + messages);
+        }
+    }
+
     // ---- crashes ----
 
     @Test
@@ -304,6 +339,26 @@ public abstract class LifecycleContract {
         });
         assertEquals(4, starts.get(), "the first load and three reloads");
         assertEquals(List.of(true, true, true, false), crashes.stream().map(CrashEvent::reloading).toList());
+    }
+
+    @Test
+    public void aCrashedHtmlPageComesBackAfterItChangedItsOwnAddress() {
+        for (String change : ADDRESS_CHANGES) {
+            AtomicInteger starts = new AtomicInteger();
+            runApp(60, app -> {
+                WebWindow window = app.createWindow(small());
+                window.setReloadOnCrash(true);
+                window.onMessage(message -> {
+                    if (starts.incrementAndGet() == 1) {
+                        window.eval(change + "; 0").thenRun(() -> later(app, 300, () -> crashPageProcess(window)));
+                    } else {
+                        window.close();
+                    }
+                });
+                window.loadHtml("<script>window.jolt.postMessage('start')</script>");
+            });
+            assertEquals(2, starts.get(), change);
+        }
     }
 
     @Test
@@ -462,6 +517,179 @@ public abstract class LifecycleContract {
             assertTrue(arrived.getNow(false), "the file did not arrive; requests " + requests + ", failures " + failures);
             assertEquals("report.txt", requests.getFirst().fileName());
             assertTrue(failures.isEmpty(), failures.toString());
+        }
+    }
+
+    /**
+     * A way for a page of the app to download something, and the name the application should be offered.
+     *
+     * @param script  what the page does
+     * @param address the end of the address asked for
+     */
+    private record AppDownload(String what, String script, String address, String name) {}
+
+    private static String clickLink(String href, String name, boolean inDocument) {
+        return "const a = document.createElement('a'); a.href = '" + href + "'; a.download = '" + name + "';"
+                + (inDocument ? "document.body.appendChild(a);" : "") + "a.click()";
+    }
+
+    private static final List<AppDownload> APP_DOWNLOADS = List.of(
+            new AppDownload("an attachment", "location.href = '/report'", "/report", "report-é.txt"),
+            new AppDownload("a file the web view cannot show", "location.href = '/archive.zip'", "/archive.zip", "archive.zip"),
+            new AppDownload("a link to a file", clickLink("/data.txt", "named.txt", true), "/data.txt", "named.txt"),
+            new AppDownload("a link outside the document", clickLink("/data.txt", "detached.txt", false), "/data.txt", "detached.txt"),
+            new AppDownload("a link to an attachment", clickLink("/report", "ignored.txt", true), "/report", "report-é.txt"),
+            new AppDownload("a link answered with a redirect", clickLink("/moved", "moved.txt", true), "", "moved.txt"),
+            new AppDownload("a form answered with an attachment", "const f = document.createElement('form'); f.method = 'post';"
+                    + "f.action = '/export'; f.innerHTML = '<input name=\"q\" value=\"payload\">';"
+                    + "document.body.appendChild(f); f.submit()", "/export", "export.csv"));
+
+    private static final Map<String, byte[]> DOWNLOAD_APP_FILES = Map.of(
+            "data.txt", "payload".getBytes(StandardCharsets.UTF_8),
+            "archive.zip", "payload".getBytes(StandardCharsets.UTF_8));
+
+    private static AppResponse downloadAnswer(AppRequest request) {
+        return switch (request.path()) {
+            case "/report" -> AppResponse.text("payload").withHeader("Content-Disposition",
+                    "attachment; filename=\"report.txt\"; filename*=UTF-8''report-%C3%A9.txt");
+            // answers with what was posted, which shows that the form's own request is what gets saved
+            case "/export" -> request.method().equals("POST") ? AppResponse.text(request.form().get("q").getFirst())
+                    .withHeader("Content-Disposition", "attachment; filename=export.csv") : AppResponse.status(405);
+            case "/moved" -> AppResponse.redirect("/data.txt");
+            default -> null;
+        };
+    }
+
+    /** A page of the app that runs {@code script} once loaded. */
+    private static AppResources downloadApp(String script) {
+        Map<String, byte[]> files = new java.util.HashMap<>(DOWNLOAD_APP_FILES);
+        files.put("index.html", "<body><p>app</p><script src=\"go.js\"></script>".getBytes(StandardCharsets.UTF_8));
+        files.put("go.js", ("addEventListener('load', () => setTimeout(() => { " + script + " }, 300));")
+                .getBytes(StandardCharsets.UTF_8));
+        return files::get;
+    }
+
+    private static void loadApp(WebWindow window, AppResources resources, boolean loopback) {
+        if (loopback) {
+            window.loadResourcesOverLoopback(resources, LifecycleContract::downloadAnswer, ResourceOptions.defaults(), 0);
+        } else {
+            window.loadResources(resources, LifecycleContract::downloadAnswer);
+        }
+    }
+
+    @Test
+    public void theAppsOwnFilesCanBeDownloaded() {
+        for (boolean loopback : new boolean[] {false, true}) {
+            for (AppDownload download : APP_DOWNLOADS) {
+                String context = download.what() + ", loopback " + loopback;
+                Path target = folder.resolve(loopback + "-" + APP_DOWNLOADS.indexOf(download));
+                List<DownloadRequest> requests = new CopyOnWriteArrayList<>();
+                List<LoadFailure> failures = new CopyOnWriteArrayList<>();
+                List<String> messages = new CopyOnWriteArrayList<>();
+                CompletableFuture<Boolean> arrived = new CompletableFuture<>();
+                CompletableFuture<String> shown = new CompletableFuture<>();
+                runApp(30, app -> {
+                    WebWindow window = app.createWindow(small());
+                    window.onLoadFailed(failures::add);
+                    window.onMessage(messages::add);
+                    window.onDownload(request -> {
+                        requests.add(request);
+                        eventually(() -> holds(target, "payload"), 10_000).thenAccept(ok -> {
+                            arrived.complete(ok);
+                            later(app, 300, () -> window.eval("document.querySelector('p').textContent")
+                                    .whenComplete((text, error) -> {
+                                        shown.complete(text);
+                                        window.close();
+                                    }));
+                        });
+                        return DownloadDecision.saveTo(target);
+                    });
+                    later(app, 15_000, window::close); // so that a download that never comes fails the assertions below
+                    loadApp(window, downloadApp(download.script()), loopback);
+                });
+                assertEquals(1, requests.size(), context + ": " + requests + " " + failures);
+                assertTrue(arrived.getNow(false), context + ": the file did not arrive");
+                assertEquals(download.name(), requests.getFirst().fileName(), context);
+                assertTrue(requests.getFirst().url().endsWith(download.address()), context + ": " + requests);
+                assertEquals("\"app\"", shown.getNow(null), context + ": the page should still be there");
+                assertTrue(failures.isEmpty(), context + ": " + failures);
+                assertTrue(messages.isEmpty(), context + ": the application saw " + messages);
+            }
+        }
+    }
+
+    @Test
+    public void aDownloadFromTheAppWithNoHandlerIsRefusedAndReported() {
+        for (boolean loopback : new boolean[] {false, true}) {
+            for (AppDownload download : List.of(APP_DOWNLOADS.get(0), APP_DOWNLOADS.get(2))) {
+                String context = download.what() + ", loopback " + loopback;
+                List<BlockedEvent> blocked = new CopyOnWriteArrayList<>();
+                runApp(30, app -> {
+                    WebWindow window = app.createWindow(small());
+                    window.onBlocked(event -> {
+                        blocked.add(event);
+                        later(app, 500, window::close);
+                    });
+                    later(app, 15_000, window::close);
+                    loadApp(window, downloadApp(download.script()), loopback);
+                });
+                assertEquals(1, blocked.size(), context + ": " + blocked);
+                assertEquals(BlockedEvent.Kind.DOWNLOAD, blocked.getFirst().kind(), context);
+            }
+        }
+    }
+
+    @Test
+    public void aDownloadFromTheAppWaitsForALaterDecision() {
+        for (boolean loopback : new boolean[] {false, true}) {
+            Path target = folder.resolve("later-" + loopback);
+            CompletableFuture<Boolean> waited = new CompletableFuture<>();
+            CompletableFuture<Boolean> arrived = new CompletableFuture<>();
+            runApp(30, app -> {
+                WebWindow window = app.createWindow(small());
+                window.onDownload(request -> {
+                    CompletableFuture<Optional<Path>> choice = new CompletableFuture<>();
+                    CompletableFuture.delayedExecutor(1500, TimeUnit.MILLISECONDS).execute(() -> {
+                        waited.complete(!Files.exists(target));
+                        choice.complete(Optional.of(target)); // from another thread
+                        eventually(() -> holds(target, "payload"), 10_000).thenAccept(ok -> {
+                            arrived.complete(ok);
+                            window.close();
+                        });
+                    });
+                    return DownloadDecision.saveWhen(choice);
+                });
+                loadApp(window, downloadApp(APP_DOWNLOADS.get(2).script()), loopback);
+            });
+            assertTrue(waited.getNow(false), "loopback " + loopback + ": the file was written before the decision");
+            assertTrue(arrived.getNow(false), "loopback " + loopback + ": the file did not arrive");
+        }
+    }
+
+    @Test
+    public void aDownloadFromTheAppThatIsDeniedOrOutlivesItsWindowWritesNothing() throws Exception {
+        for (boolean loopback : new boolean[] {false, true}) {
+            Path target = folder.resolve("never-" + loopback);
+            CompletableFuture<Optional<Path>> choice = new CompletableFuture<>();
+            AtomicInteger asked = new AtomicInteger();
+            runApp(30, app -> {
+                WebWindow window = app.createWindow(small());
+                window.onDownload(request -> {
+                    if (asked.incrementAndGet() == 1) {
+                        later(app, 300, () -> window.eval(APP_DOWNLOADS.get(2).script()));
+                        return DownloadDecision.deny();
+                    }
+                    later(app, 300, () -> {
+                        window.close();
+                        choice.complete(Optional.of(target)); // too late
+                    });
+                    return DownloadDecision.saveWhen(choice);
+                });
+                loadApp(window, downloadApp(APP_DOWNLOADS.get(0).script()), loopback);
+            });
+            assertEquals(2, asked.get(), "loopback " + loopback);
+            Thread.sleep(500);
+            assertFalse(Files.exists(target), "loopback " + loopback);
         }
     }
 
