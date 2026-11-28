@@ -48,6 +48,14 @@ The latest version is the one on [Maven Central](https://central.sonatype.com/ar
   the front when it first appears (and on `focus()`).
 - `jolt.frame.close()` and the ready-made title bar's close button destroyed a window set to `CloseBehavior.HIDE` instead of
   hiding it.
+- **Linux: the app's own files can be downloaded** with the default in-app transport. WebKitGTK cannot download from the
+  `jolt://app` scheme (an attachment, a file it cannot show and `<a download>` did nothing, and `onDownload` was not
+  called), so Jolt saves these itself. As with every answer of that transport, the file is held in memory. For `<a download>`
+  the request handler receives a plain `GET`.
+  Not covered: a frame inside the page that navigates to an attachment; a link inside a frame is, but gets the name from
+  the answer or the address, not from `download`.
+- `WebWindow.reload()` on a `loadHtml` page that had changed its own address (a `#fragment`, `history.pushState`) showed a
+  load failure instead of the page. Fixed on Linux, and on Windows.
 
 ## 0.5.0 - 2026-11-20
 
