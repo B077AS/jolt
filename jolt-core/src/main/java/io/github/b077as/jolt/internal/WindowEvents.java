@@ -137,6 +137,14 @@ public final class WindowEvents {
     }
 
     /**
+     * Whether {@link #download} decides each download itself, rather than leaving it to the web view. A web view's own
+     * limits on how many downloads a page may start then have nothing left to protect.
+     */
+    public boolean judgesDownloads() {
+        return downloadHandler != null || guard.policy().blockDownloads();
+    }
+
+    /**
      * A download is about to start. With a handler it decides ({@link DownloadAction#ASK}: {@code answer} then receives the
      * destination, or empty to refuse); without one the {@link io.github.b077as.jolt.SecurityPolicy} does.
      */

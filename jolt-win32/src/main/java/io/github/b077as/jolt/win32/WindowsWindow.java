@@ -77,6 +77,7 @@ final class WindowsWindow implements WebWindow, NativeResourceHost, NativeDialog
     private static final String VIRTUAL_ORIGIN = SecurityPolicy.APP_ORIGIN;
     private static final int PERMISSION_STATE_ALLOW = 1; // COREWEBVIEW2_PERMISSION_STATE_ALLOW
     private static final int PERMISSION_STATE_DENY = 2; // COREWEBVIEW2_PERMISSION_STATE_DENY
+    private static final int MULTIPLE_AUTOMATIC_DOWNLOADS = 7; // COREWEBVIEW2_PERMISSION_KIND
     private static final int RESOURCE_CONTEXT_ALL = 0; // COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL
 
     private final WindowsApplication app;
@@ -112,6 +113,8 @@ final class WindowsWindow implements WebWindow, NativeResourceHost, NativeDialog
     private MemorySegment bigIcon = MemorySegment.NULL;
     private MemorySegment smallIcon = MemorySegment.NULL;
     private boolean webViewReady;
+    /** Whether every download of this web view comes to {@link #pageEvents}. UI thread. */
+    private boolean downloadEventAdded;
     private boolean destroyed;
     /** The menu bar on the window, or null. UI thread. */
     private WindowsMenus.Built menuBar;
@@ -1820,6 +1823,7 @@ public CompletableFuture<String> eval(String script) {
             handlers.add(handler);
             Com.callChecked("add_DownloadStarting", webView4, WebView2Abi.ICoreWebView2_4.ADD_DOWNLOAD_STARTING,
                     Com.HR_PTR_PTR, handler.object, arena.allocate(JAVA_LONG));
+            downloadEventAdded = true;
         } finally {
             Com.release(webView4);
         }
@@ -1852,7 +1856,13 @@ public CompletableFuture<String> eval(String script) {
 
     private void onPermissionRequested(MemorySegment sender, MemorySegment args) {
         String uri = readUri(args, WebView2Abi.ICoreWebView2PermissionRequestedEventArgs.GET_URI);
-        io.github.b077as.jolt.Permission kind = permissionOf(args);
+        int requested = permissionKindOf(args);
+        if (requested == MULTIPLE_AUTOMATIC_DOWNLOADS && downloadEventAdded && events.judgesDownloads()) {
+            // asked before a page's second download without a click; refusing here would keep it from onDownload
+            answerPermission(args, PERMISSION_STATE_ALLOW);
+            return;
+        }
+        io.github.b077as.jolt.Permission kind = permissionOf(requested);
         if (guard.grants(uri, kind)) {
             // named in the SecurityPolicy for our own content: answer here, so the web view neither asks nor remembers a "no"
             answerPermission(args, PERMISSION_STATE_ALLOW);
@@ -1878,19 +1888,24 @@ public CompletableFuture<String> eval(String script) {
         }
     }
 
-    /** The permission a request is for, or {@code null} for a kind {@link io.github.b077as.jolt.Permission} has no name for. */
-    private static io.github.b077as.jolt.Permission permissionOf(MemorySegment args) {
+    /** The {@code COREWEBVIEW2_PERMISSION_KIND} a request is for; 0 (unknown) if it cannot be read. */
+    private static int permissionKindOf(MemorySegment args) {
         try (Arena arena = Arena.ofConfined()) {
             MemorySegment out = arena.allocate(java.lang.foreign.ValueLayout.JAVA_INT);
             if (Com.call(args, WebView2Abi.ICoreWebView2PermissionRequestedEventArgs.GET_PERMISSION_KIND, Com.HR_PTR, out) < 0) {
-                return null;
+                return 0;
             }
-            return switch (out.get(java.lang.foreign.ValueLayout.JAVA_INT, 0)) { // COREWEBVIEW2_PERMISSION_KIND
-                case 1 -> io.github.b077as.jolt.Permission.MICROPHONE;
-                case 2 -> io.github.b077as.jolt.Permission.CAMERA;
-                default -> null;
-            };
+            return out.get(java.lang.foreign.ValueLayout.JAVA_INT, 0);
         }
+    }
+
+    /** The permission a request is for, or {@code null} for a kind {@link io.github.b077as.jolt.Permission} has no name for. */
+    private static io.github.b077as.jolt.Permission permissionOf(int kind) {
+        return switch (kind) { // COREWEBVIEW2_PERMISSION_KIND
+            case 1 -> io.github.b077as.jolt.Permission.MICROPHONE;
+            case 2 -> io.github.b077as.jolt.Permission.CAMERA;
+            default -> null;
+        };
     }
 
     /** A string property of an event-args object ({@code LPWSTR*} out parameter), or {@code null} if it cannot be read. */
