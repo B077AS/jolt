@@ -6,14 +6,14 @@ this file says when they do.
 
 The latest version is the one on [Maven Central](https://central.sonatype.com/artifact/io.github.b077as/jolt-core).
 
-## Unreleased
+## 0.5.1 - 2026-11-28
 
 ### Added
 - **TypeScript declarations: null-marking.** A record component can now be required without an annotation on every one: mark the record,
   a class around it, its package or its module `@NullMarked` (JSpecify), and only the `@Nullable` components stay `name?: T | null`.
   `@NullUnmarked` cancels it (the closest marker wins). Annotations are still matched by simple name, so there is no new dependency,
-  and a type-use `@Nullable` / `@NonNull` (JSpecify's) is read too. Documented in `docs/rpc.md`, including that Lombok's `@NonNull` has
-  no effect (it is not kept at run time). Tested: `NullMarkedTypeScriptTest` (4).
+  and a type-use `@Nullable` / `@NonNull` (JSpecify's) is read too. Lombok's `@NonNull` has no effect (it is not kept at run
+  time). Tested: `NullMarkedTypeScriptTest` (4).
 - **Load events:** `WebWindow.onLoad` (`PageLoad`) and `onLoadFailed` (`LoadFailure`: HTTP status 400 or more, host not found,
   connection, timeout, certificate, other), and `WebWindow.reload()`.
 - **Web process crashes:** `onCrash` (`CrashEvent`) and `setReloadOnCrash` (at most three reloads a minute). Pending `eval`
@@ -22,8 +22,7 @@ The latest version is the one on [Maven Central](https://central.sonatype.com/ar
   bar or `window.close()` asks to close the window; `requestClose()` does the same from Java. `close()` and `quit()` do not ask.
 - **Session end:** `Application.onSessionEnd` for a Windows sign-out or shutdown, and for termination signals.
 - **Downloads:** `onDownload` returns a `DownloadDecision` (deny, save to a path, or a path chosen later). Suggested file names
-  are made safe. New: `BlockedEvent.Kind.DOWNLOAD`, `SecurityPolicy.withBlockDownloads`. Documented in
-  [docs/lifecycle.md](docs/lifecycle.md).
+  are made safe. New: `BlockedEvent.Kind.DOWNLOAD`, `SecurityPolicy.withBlockDownloads`.
 - **Content-Security-Policy** on your own content: `SecurityPolicy.DEFAULT_APP_CSP` for `loadResources` (both transports) and
   `DEFAULT_HTML_CSP` for `loadHtml`; `withContentSecurityPolicy`, `withAppContentSecurityPolicy`,
   `withHtmlContentSecurityPolicy`. A request handler's own header wins. On Linux the source that lets binary channels connect
@@ -49,13 +48,11 @@ The latest version is the one on [Maven Central](https://central.sonatype.com/ar
 - `jolt.frame.close()` and the ready-made title bar's close button destroyed a window set to `CloseBehavior.HIDE` instead of
   hiding it.
 - **Linux: the app's own files can be downloaded** with the default in-app transport. WebKitGTK cannot download from the
-  `jolt://app` scheme (an attachment, a file it cannot show and `<a download>` did nothing, and `onDownload` was not
-  called), so Jolt saves these itself. As with every answer of that transport, the file is held in memory. For `<a download>`
-  the request handler receives a plain `GET`.
+  `jolt://app` scheme (an attachment, a file it cannot show and `<a download>` did nothing), so Jolt saves these itself,
+  through `onDownload` like any other download. As with every answer of that transport, the file is held in memory. For
+  `<a download>` the request handler receives a plain `GET`.
   Not covered: a frame inside the page that navigates to an attachment; a link inside a frame is, but gets the name from
   the answer or the address, not from `download`.
-- `WebWindow.reload()` on a `loadHtml` page that had changed its own address (a `#fragment`, `history.pushState`) showed a
-  load failure instead of the page. Fixed on Linux, and on Windows.
 
 ## 0.5.0 - 2026-11-20
 
