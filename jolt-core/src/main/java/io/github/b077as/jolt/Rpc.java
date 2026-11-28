@@ -26,6 +26,7 @@ import java.util.concurrent.Semaphore;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.BiConsumer;
+import java.util.function.Consumer;
 
 /**
  * Lets the page call Java methods and get their results, and lets Java push events to the page: request/response on top of the
@@ -92,6 +93,7 @@ public final class Rpc {
     private final TypeRouted<RpcExceptionHandler<?>> exceptionHandlers = new TypeRouted<>();
     private final List<RpcInterceptor> interceptors = new CopyOnWriteArrayList<>();
     private volatile BiConsumer<RpcCall, Throwable> errorListener;
+    private final List<Consumer<WebWindow>> pageListeners = new CopyOnWriteArrayList<>();
 
     private Rpc(RpcOptions options) {
         this.options = Objects.requireNonNull(options, "options");
@@ -260,6 +262,25 @@ public final class Rpc {
     }
 
     /**
+     * Called when a window shows a new document in place of one that used this {@code Rpc}: a reload, a crash that was
+     * reloaded, a navigation. This is the moment to drop what is held for the earlier page (its open files, transactions,
+     * subscriptions):
+     *
+     * <pre>{@code
+     * rpc.onPageReplaced(window -> sessions.close(window));
+     * }</pre>
+     *
+     * <p>It runs on the UI thread, after the earlier page's calls were told to cancel and before any call of the new page
+     * is handled, so keep it short. It is not called for a window's first page. A document counts once its page script has
+     * spoken, which it does as it loads, so a page from an untrusted origin does not. There can be several listeners; what
+     * one throws is logged and does not stop the others.
+     */
+    public Rpc onPageReplaced(Consumer<WebWindow> listener) {
+        pageListeners.add(Objects.requireNonNull(listener, "listener"));
+        return this;
+    }
+
+    /**
      * Lets {@code window}'s pages call this {@code Rpc} with {@code jolt.call} and receive its events with {@code jolt.onEvent}. Attach
      * before the page loads (a page already showing gets it too, but may have tried to call before). Attaching the same window again
      * does nothing.
@@ -319,7 +340,9 @@ public final class Rpc {
      * {@link #on(String, Type, Type, RpcHandler)} is told. A method registered with a plain lambda is typed {@code unknown}. The shapes are
      * those of {@link JsonCodec#basic()}: another JSON library that renames properties or writes dates differently needs declarations
      * of its own. A record component that can be null is written {@code name?: T | null} unless it is primitive or annotated
-     * {@code @NonNull} (any annotation of that name). Names under {@code jolt.} are left out.
+     * {@code @NonNull} (any annotation of that name) or null-marked (see JSpecify's {@code @NullMarked}). A type-use
+     * {@code @Nullable} inside a type is followed, and for {@link JoltRpc} methods so is one on the result or the
+     * parameters. Names under {@code jolt.} are left out.
      *
      * <p>The file declares {@code Window.jolt}: use it instead of declaring that yourself.
      */
@@ -327,7 +350,8 @@ public final class Rpc {
         List<TypeScript.Endpoint> endpoints = new ArrayList<>();
         handlers.forEach((name, registered) -> {
             if (!name.startsWith(RpcControllers.RESERVED_PREFIX)) {
-                endpoints.add(new TypeScript.Endpoint(name, registered.params(), registered.result()));
+                endpoints.add(new TypeScript.Endpoint(name, registered.params(), registered.result(),
+                        registered.handler() instanceof RpcControllers.Declared declared ? declared.method() : null));
             }
         });
         return TypeScript.generate(endpoints);
@@ -484,12 +508,22 @@ public final class Rpc {
             if (newSession.equals(session)) {
                 return;
             }
+            boolean replaced = session != null;
             session = newSession;
             // Cancelled calls stay counted until their thread really ends, so a page cannot get past maxConcurrentCalls by
             // starting and abandoning calls whose handlers ignore the interrupt.
             for (Running run : running.values()) {
                 if (!run.session.equals(newSession)) {
                     run.cancel();
+                }
+            }
+            if (replaced) {
+                for (Consumer<WebWindow> listener : pageListeners) {
+                    try {
+                        listener.accept(window);
+                    } catch (RuntimeException e) {
+                        LOG.log(System.Logger.Level.ERROR, "onPageReplaced listener failed", e);
+                    }
                 }
             }
         }
