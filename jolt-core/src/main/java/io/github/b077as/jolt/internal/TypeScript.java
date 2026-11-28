@@ -1,6 +1,12 @@
 package io.github.b077as.jolt.internal;
 
+import java.lang.reflect.AnnotatedArrayType;
+import java.lang.reflect.AnnotatedParameterizedType;
+import java.lang.reflect.AnnotatedType;
+import java.lang.reflect.AnnotatedWildcardType;
 import java.lang.reflect.GenericArrayType;
+import java.lang.reflect.Method;
+import java.lang.reflect.Parameter;
 import java.lang.reflect.ParameterizedType;
 import java.lang.reflect.RecordComponent;
 import java.lang.reflect.Type;
@@ -34,11 +40,22 @@ import java.lang.annotation.Annotation;
  * time (Lombok's {@code @NonNull} is not, so it has no effect here). To avoid annotating every component, mark the record, a class
  * around it, its package or its module {@code @NullMarked} (JSpecify): then every component is required unless it is
  * {@code @Nullable}; the closest {@code @NullMarked} or {@code @NullUnmarked} wins. {@code @Nullable} always wins on a component.
+ *
+ * <p>A type-use {@code @Nullable} inside a type is followed too ({@code List<@Nullable String>} is {@code (string | null)[]}),
+ * and for a method registered from its declaration ({@code @JoltRpc}) so is one on what it returns or reads as parameters.
  */
 public final class TypeScript {
 
-    /** One method: its name, what it reads the parameters as ({@code void.class} for none, {@code null} if unknown) and returns. */
-    public record Endpoint(String name, Type params, Type result) {
+    /**
+     * One method: its name, what it reads the parameters as ({@code void.class} for none, {@code null} if unknown) and returns.
+     *
+     * @param declared the Java method behind it, for the nullness written on its signature; {@code null} if there is none
+     */
+    public record Endpoint(String name, Type params, Type result, Method declared) {
+
+        public Endpoint(String name, Type params, Type result) {
+            this(name, params, result, null);
+        }
     }
 
     /** A rendered type; {@code union} when it must be parenthesised as an array element, {@code nullable} when it already allows null. */
@@ -72,16 +89,18 @@ public final class TypeScript {
         StringBuilder calls = new StringBuilder();
         StringBuilder streams = new StringBuilder();
         for (Endpoint endpoint : sorted) {
-            String params = endpoint.params() == null ? "JoltUntyped"
-                    : endpoint.params() == void.class ? "void" : type(endpoint.params(), Set.of()).text();
+            String params = paramsText(endpoint);
             Type result = endpoint.result();
+            AnnotatedType declared = endpoint.declared() == null ? null : endpoint.declared().getAnnotatedReturnType();
             Type item = streamItem(result);
             if (item != NOT_A_STREAM) {
                 streams.append("  ").append(BasicJson.quote(endpoint.name())).append(": { params: ").append(params)
-                        .append("; item: ").append(item == null ? "unknown" : type(item, Set.of()).text()).append(" };\n");
+                        .append("; item: ").append(item == null ? "unknown" : type(item, argument(declared, 0), Set.of()).text())
+                        .append(" };\n");
             } else {
+                boolean nullable = endpoint.declared() != null && hasAnyOf(endpoint.declared().getAnnotations(), NULLABLE);
                 calls.append("  ").append(BasicJson.quote(endpoint.name())).append(": { params: ").append(params)
-                        .append("; result: ").append(resultText(result)).append(" };\n");
+                        .append("; result: ").append(resultText(result, declared, nullable)).append(" };\n");
             }
         }
         StringBuilder out = new StringBuilder();
@@ -126,16 +145,43 @@ public final class TypeScript {
         return result instanceof ParameterizedType p ? p.getActualTypeArguments()[0] : null;
     }
 
-    private String resultText(Type result) {
+    private String paramsText(Endpoint endpoint) {
+        if (endpoint.params() == null) {
+            return "JoltUntyped";
+        }
+        if (endpoint.params() == void.class) {
+            return "void";
+        }
+        Parameter parameter = endpoint.declared() == null ? null : RpcControllers.paramsParameter(endpoint.declared());
+        Ts ts = type(endpoint.params(), parameter == null ? null : parameter.getAnnotatedType(), Set.of());
+        return (parameter != null && hasAnyOf(parameter.getAnnotations(), NULLABLE) ? orNull(ts) : ts).text();
+    }
+
+    /**
+     * @param declared the annotated type the method returns, or {@code null}
+     * @param nullable whether the method itself is annotated as returning null
+     */
+    private String resultText(Type result, AnnotatedType declared, boolean nullable) {
         Type unwrapped = result;
         Class<?> raw = rawOf(unwrapped);
         if (raw != null && (CompletionStage.class.isAssignableFrom(raw) || Future.class.isAssignableFrom(raw))) {
             unwrapped = unwrapped instanceof ParameterizedType p ? p.getActualTypeArguments()[0] : null;
+            declared = argument(declared, 0);
         }
         if (unwrapped == void.class || unwrapped == Void.class) {
             return "void";
         }
-        return unwrapped == null ? "unknown" : type(unwrapped, Set.of()).text();
+        if (unwrapped == null) {
+            return "unknown";
+        }
+        Ts ts = type(unwrapped, declared, Set.of());
+        return (nullable ? orNull(ts) : ts).text();
+    }
+
+    /** The annotated type argument {@code index} of {@code type}, or {@code null} if it has none. */
+    private static AnnotatedType argument(AnnotatedType type, int index) {
+        return type instanceof AnnotatedParameterizedType p && index < p.getAnnotatedActualTypeArguments().length
+                ? p.getAnnotatedActualTypeArguments()[index] : null;
     }
 
     private static Class<?> rawOf(Type type) {
@@ -150,24 +196,39 @@ public final class TypeScript {
 
     // ---------------------------------------------------------------- types
 
-    private Ts type(Type type, Set<String> variables) {
+    /**
+     * @param annotated the same type as written in the source, with its type-use annotations; {@code null} if there is none
+     */
+    private Ts type(Type type, AnnotatedType annotated, Set<String> variables) {
+        Ts ts = shape(type, annotated, variables);
+        return annotated != null && hasAnyOf(annotated.getAnnotations(), NULLABLE) ? orNull(ts) : ts;
+    }
+
+    private Ts shape(Type type, AnnotatedType annotated, Set<String> variables) {
+        AnnotatedType component = annotated instanceof AnnotatedArrayType a ? a.getAnnotatedGenericComponentType() : null;
         if (type instanceof Class<?> c) {
-            return ofClass(c);
+            return c.isArray() ? array(type(c.getComponentType(), component, variables)) : ofClass(c);
         }
         if (type instanceof ParameterizedType p) {
-            return parameterized(p, variables);
+            return parameterized(p, annotated, variables);
         }
         if (type instanceof GenericArrayType g) {
-            return array(type(g.getGenericComponentType(), variables));
+            return array(type(g.getGenericComponentType(), component, variables));
         }
         if (type instanceof TypeVariable<?> v) {
             return variables.contains(v.getName()) ? Ts.plain(v.getName()) : Ts.UNKNOWN;
         }
         if (type instanceof WildcardType w) {
             Type[] upper = w.getUpperBounds();
-            return upper.length == 1 && upper[0] != Object.class ? type(upper[0], variables) : Ts.UNKNOWN;
+            AnnotatedType bound = annotated instanceof AnnotatedWildcardType a && a.getAnnotatedUpperBounds().length == 1
+                    ? a.getAnnotatedUpperBounds()[0] : null;
+            return upper.length == 1 && upper[0] != Object.class ? type(upper[0], bound, variables) : Ts.UNKNOWN;
         }
         return Ts.UNKNOWN;
+    }
+
+    private static Ts orNull(Ts ts) {
+        return ts.nullable() || ts == Ts.UNKNOWN ? ts : new Ts(ts.text() + " | null", true, true);
     }
 
     private Ts ofClass(Class<?> c) {
@@ -201,7 +262,7 @@ public final class TypeScript {
         return Ts.UNKNOWN;
     }
 
-    private Ts parameterized(ParameterizedType p, Set<String> variables) {
+    private Ts parameterized(ParameterizedType p, AnnotatedType annotated, Set<String> variables) {
         if (!(p.getRawType() instanceof Class<?> raw)) {
             return Ts.UNKNOWN;
         }
@@ -212,26 +273,26 @@ public final class TypeScript {
             }
             StringBuilder reference = new StringBuilder(recordName(raw)).append('<');
             for (int i = 0; i < arguments.length; i++) {
-                reference.append(i > 0 ? ", " : "").append(type(arguments[i], variables).text());
+                reference.append(i > 0 ? ", " : "").append(type(arguments[i], argument(annotated, i), variables).text());
             }
             return Ts.plain(reference.append('>').toString());
         }
         if (raw == Optional.class && arguments.length == 1) {
-            return new Ts(type(arguments[0], variables).text() + " | null", true, true);
+            return orNull(type(arguments[0], argument(annotated, 0), variables));
         }
         if (Map.class.isAssignableFrom(raw) && arguments.length == 2) {
             Type key = arguments[0];
-            String value = type(arguments[1], variables).text();
+            String value = type(arguments[1], argument(annotated, 1), variables).text();
             if (key instanceof Class<?> k && k.isEnum()) {
                 return Ts.plain("Partial<Record<" + enumName(k) + ", " + value + ">>");
             }
             return Ts.plain("Record<string, " + value + ">");
         }
         if (Iterable.class.isAssignableFrom(raw) && arguments.length == 1) {
-            return array(type(arguments[0], variables));
+            return array(type(arguments[0], argument(annotated, 0), variables));
         }
         if ((CompletionStage.class.isAssignableFrom(raw) || Future.class.isAssignableFrom(raw)) && arguments.length == 1) {
-            return type(arguments[0], variables);
+            return type(arguments[0], argument(annotated, 0), variables);
         }
         return Ts.UNKNOWN;
     }
@@ -280,7 +341,7 @@ public final class TypeScript {
         }
         body.append(" {\n");
         for (RecordComponent component : c.getRecordComponents()) {
-            Ts type = type(component.getGenericType(), scope);
+            Ts type = type(component.getGenericType(), component.getAnnotatedType(), scope);
             boolean nullable = type.nullable() || (!component.getType().isPrimitive() && !required(c, component));
             body.append("  ").append(component.getName()).append(nullable ? "?" : "").append(": ").append(type.text())
                     .append(nullable && !type.nullable() ? " | null" : "").append(";\n");
@@ -331,12 +392,11 @@ public final class TypeScript {
     }
 
     private static boolean hasAnyOf(Annotation[] onComponent, Annotation[] onType, Set<String> names) {
-        for (Annotation annotation : onComponent) {
-            if (names.contains(annotation.annotationType().getSimpleName())) {
-                return true;
-            }
-        }
-        for (Annotation annotation : onType) {
+        return hasAnyOf(onComponent, names) || hasAnyOf(onType, names);
+    }
+
+    private static boolean hasAnyOf(Annotation[] annotations, Set<String> names) {
+        for (Annotation annotation : annotations) {
             if (names.contains(annotation.annotationType().getSimpleName())) {
                 return true;
             }

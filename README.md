@@ -172,7 +172,7 @@ annotated controllers and generated TypeScript types (`rpc.writeTypeScript`).
 | Pick files, accept dropped files, show notifications, open more windows | `window.dialogs()`, `onFileDrop`, `app.notify`, `enableOpenWindow` |
 | Add a tray icon, a menu bar, a context menu, a global hotkey | `app.createTray`, `setMenuBar`, `setContextMenu`, `app.registerHotkey` |
 | Show progress and buttons on the taskbar, print to PDF | `setTaskbarProgress`, `setTaskbarButtons`, `printToPdf` |
-| Know when a page fails or crashes, ask before closing, save on shutdown, handle downloads | `onLoadFailed`, `onCrash`, `onCloseRequest`, `app.onSessionEnd`, `onDownload` |
+| Know when a page fails or crashes, ask before closing, save on shutdown, handle downloads | `onLoadFailed`, `onCrash`, `onCloseRequest`, `askPageToClose`, `app.onSessionEnd`, `onDownload` |
 | Use Spring Boot | `jolt-spring-boot-starter`, `JoltSpringApplication.run` |
 | Package the app, or make installs update themselves | `jpackage`, or [jpack](https://github.com/B077AS/jpack) |
 | Keep passwords and tokens in the OS keystore | [below](#saving-passwords-and-tokens-jolt-credentials) |
@@ -190,7 +190,7 @@ The page can call everything you register with `onMessage`, so each window has a
 | Permissions | Camera, microphone, location and similar are denied | `withDenyPermissions`; allow microphone/camera for your own pages with `withGrantedPermissions(Permission.MICROPHONE)` |
 | Bridge in frames | `window.jolt` exists only in the top-level page | `withBridgeInSubframes` |
 | Downloads | Refused unless the window has an `onDownload` handler | `withBlockDownloads` |
-| Content-Security-Policy | Your pages load nothing from other hosts; with `loadResources`, no inline scripts either | `withContentSecurityPolicy` |
+| Content-Security-Policy | Your pages load nothing from other hosts; with `loadResources`, no inline scripts either | `withCspSource`, `withoutCspSource`, `withContentSecurityPolicy` |
 
 ```java
 WindowOptions.defaults().withSecurity(SecurityPolicy.standard().withTrustedOrigins("http://localhost:5173"));

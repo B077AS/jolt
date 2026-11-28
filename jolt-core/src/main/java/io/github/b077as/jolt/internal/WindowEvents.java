@@ -11,7 +11,9 @@ import java.nio.file.Path;
 import java.util.ArrayDeque;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.LongSupplier;
@@ -32,10 +34,13 @@ public final class WindowEvents {
     /** Automatic reloads allowed within {@link #RELOAD_PERIOD_NANOS}; a page that crashes as it loads must not loop. */
     static final int MAX_RELOADS = 3;
     static final long RELOAD_PERIOD_NANOS = 60_000_000_000L;
+    /** How long a page has to say it got a close question; generous, because a busy page must not lose work to it. */
+    static final long ACKNOWLEDGE_MILLIS = 5_000;
 
     private final Consumer<Runnable> poster;
     private final SecurityGuard guard;
     private final LongSupplier clock;
+    private final long acknowledgeMillis;
 
     private final CopyOnWriteArrayList<Consumer<PageLoad>> loadListeners = new CopyOnWriteArrayList<>();
     private final CopyOnWriteArrayList<Consumer<LoadFailure>> failureListeners = new CopyOnWriteArrayList<>();
@@ -47,15 +52,34 @@ public final class WindowEvents {
     // UI thread only
     private final ArrayDeque<Long> reloads = new ArrayDeque<>();
     private boolean closePending;
+    private Question question;
+    private long questions;
+    private boolean gone;
+
+    /** A close question the page has been asked. */
+    private static final class Question {
+        private final long id;
+        private final CompletableFuture<Boolean> answer = new CompletableFuture<>();
+        private boolean acknowledged;
+
+        private Question(long id) {
+            this.id = id;
+        }
+    }
 
     public WindowEvents(Consumer<Runnable> poster, SecurityGuard guard) {
         this(poster, guard, System::nanoTime);
     }
 
     WindowEvents(Consumer<Runnable> poster, SecurityGuard guard, LongSupplier clock) {
+        this(poster, guard, clock, ACKNOWLEDGE_MILLIS);
+    }
+
+    WindowEvents(Consumer<Runnable> poster, SecurityGuard guard, LongSupplier clock, long acknowledgeMillis) {
         this.poster = Objects.requireNonNull(poster, "poster");
         this.guard = Objects.requireNonNull(guard, "guard");
         this.clock = clock;
+        this.acknowledgeMillis = acknowledgeMillis;
     }
 
     // ---- registration (any thread) ----
@@ -92,11 +116,13 @@ public final class WindowEvents {
             failed(new LoadFailure(url, LoadFailure.Reason.HTTP_STATUS, status, "HTTP " + status));
             return;
         }
+        pageReplaced();
         notify(loadListeners, new PageLoad(url, status), "onLoad");
     }
 
     public void failed(LoadFailure failure) {
         LOG.log(System.Logger.Level.DEBUG, "loading " + failure.url() + " failed: " + failure.reason() + " (" + failure.detail() + ")");
+        pageReplaced();
         notify(failureListeners, failure, "onLoadFailed");
     }
 
@@ -118,6 +144,9 @@ public final class WindowEvents {
             } else {
                 LOG.log(System.Logger.Level.WARNING, "the page crashed " + (MAX_RELOADS + 1) + " times within a minute; not reloading it again");
             }
+        }
+        if (reason != CrashEvent.Reason.UNRESPONSIVE) {
+            pageReplaced();
         }
         // an unresponsive page is reported again and again while it lasts
         LOG.log(reason == CrashEvent.Reason.UNRESPONSIVE ? System.Logger.Level.DEBUG : System.Logger.Level.WARNING,
@@ -211,6 +240,96 @@ public final class WindowEvents {
             }));
         });
         return true;
+    }
+
+    // ---- asking the page whether to close ----
+
+    /**
+     * Puts a close question to the page (see {@code WebWindow.askPageToClose}). While one is waiting, asking again gives its
+     * answer. The result completes on the UI thread. Any thread.
+     *
+     * @param eval the window's {@code eval}
+     */
+    public CompletableFuture<Boolean> askPage(Function<String, CompletableFuture<String>> eval) {
+        CompletableFuture<Boolean> result = new CompletableFuture<>();
+        poster.accept(() -> {
+            if (gone) {
+                result.complete(true);
+                return;
+            }
+            Question asked = question;
+            if (asked == null) {
+                asked = new Question(++questions);
+                question = asked;
+                put(asked, eval);
+            }
+            asked.answer.thenAccept(result::complete);
+        });
+        return result;
+    }
+
+    private void put(Question asked, Function<String, CompletableFuture<String>> eval) {
+        eval.apply(PageCloseProtocol.ask(asked.id)).whenComplete((reached, failure) -> {
+            if (failure != null || !"true".equals(reached)) {
+                poster.accept(() -> settle(asked, true)); // there is no page that could be asked
+            }
+        });
+        CompletableFuture.delayedExecutor(acknowledgeMillis, TimeUnit.MILLISECONDS).execute(() -> poster.accept(() -> {
+            if (question == asked && !asked.acknowledged) {
+                LOG.log(System.Logger.Level.WARNING, "the page did not respond to a close request within " + acknowledgeMillis + " ms");
+                settle(asked, true);
+            }
+        }));
+    }
+
+    /**
+     * A message of {@link PageCloseProtocol} from the page at {@code source}. Only trusted pages are heard, whatever
+     * {@code restrictMessages} says: an answer can keep the window open. UI thread.
+     *
+     * @param bringForward shows the window and gives it the focus
+     */
+    public void pageAnswered(String message, String source, Runnable bringForward) {
+        Question asked = question;
+        if (asked == null || !guard.policy().trusts(source)) {
+            return;
+        }
+        String[] parts = message.substring(PageCloseProtocol.PREFIX.length()).split(":", -1);
+        if (parts.length != 2 || !parts[0].equals(Long.toString(asked.id))) {
+            return;
+        }
+        switch (parts[1]) {
+            case "ack" -> asked.acknowledged = true;
+            case "front" -> poster.accept(bringForward);
+            case "yes" -> settle(asked, true);
+            case "no" -> settle(asked, false);
+            default -> { }
+        }
+    }
+
+    /** The window is being destroyed: nobody is left to answer, and nothing is left to keep open. UI thread. */
+    public void windowGone() {
+        gone = true;
+        if (question != null) {
+            settle(question, true);
+        }
+    }
+
+    /**
+     * Another document is there now, or none. A page that was deciding cannot answer any more, so the window stays. A
+     * question no handler has taken yet is left to its own checks: it may be on its way to the new page.
+     */
+    private void pageReplaced() {
+        if (question != null && question.acknowledged) {
+            settle(question, false);
+        }
+    }
+
+    /** The answer is queued, so that nothing waiting for it runs inside a native event. */
+    private void settle(Question asked, boolean close) {
+        if (question == asked) {
+            question = null;
+            poster.accept(() -> asked.answer.complete(close));
+        }
     }
 
     private <T> void notify(CopyOnWriteArrayList<Consumer<T>> listeners, T event, String name) {

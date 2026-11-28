@@ -2,6 +2,8 @@ package io.github.b077as.jolt.spring;
 
 import io.github.b077as.jolt.AppResources;
 import io.github.b077as.jolt.Application;
+import io.github.b077as.jolt.CrashEvent;
+import io.github.b077as.jolt.LoadFailure;
 import io.github.b077as.jolt.Rpc;
 import io.github.b077as.jolt.WebWindow;
 import io.github.b077as.jolt.WindowOptions;
@@ -62,6 +64,34 @@ final class Desktop {
             options = options.withMinSize(window.getMinWidth(), window.getMinHeight());
         }
         return options;
+    }
+
+    /** What the starter does when the page is in trouble. Called when the window is made, before anything is loaded. */
+    void watch(WebWindow window) {
+        if (properties.getWindow().isRecoverFromCrashes()) {
+            window.setReloadOnCrash(true);
+            window.onCrash(event -> {
+                if (event.reason() == CrashEvent.Reason.WEB_VIEW_LOST) {
+                    LOG.error("The web view is gone, which this window cannot recover from: ending the application");
+                    app.quit();
+                }
+            });
+        }
+        // Only the first page: once the application has shown something, a failed navigation is its own business.
+        AtomicBoolean answered = new AtomicBoolean();
+        window.onLoad(load -> answered.set(true));
+        window.onLoadFailed(failure -> {
+            if (!answered.compareAndSet(false, true)) {
+                return;
+            }
+            if (failure.reason() == LoadFailure.Reason.HTTP_STATUS) {
+                show(window); // the server's own error page says more than we could
+            } else {
+                String message = "The page " + failure.url() + " could not be loaded: " + failure.reason() + " (" + failure.detail() + ")";
+                LOG.error(message);
+                showFailure(window, new IllegalStateException(message));
+            }
+        });
     }
 
     /** Spring is ready: connect RPC, load the page. On the UI thread. */

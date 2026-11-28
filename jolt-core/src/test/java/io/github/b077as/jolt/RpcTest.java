@@ -678,6 +678,40 @@ class RpcTest {
     }
 
     @Test
+    void aNewDocumentInAWindowIsAnnouncedBeforeItsCallsAreHandled() throws Exception {
+        FakeWindow page = new FakeWindow();
+        List<String> seen = new CopyOnWriteArrayList<>();
+        Rpc rpc = Rpc.create().on("m", c -> {
+            seen.add("call");
+            return null;
+        });
+        rpc.onPageReplaced(window -> {
+            throw new IllegalStateException("one listener's bug");
+        });
+        rpc.onPageReplaced(window -> {
+            assertSame(page.window, window);
+            seen.add("replaced");
+        });
+        rpc.attach(page.window);
+
+        page.hello("first");
+        page.send("first", 1, "m", "{}");
+        page.next();
+        page.hello("first");
+        assertEquals(List.of("call"), seen, "the first page replaces nothing");
+
+        page.send("second", 1, "m", "{}"); // its first call speaks for it
+        page.next();
+        assertEquals(List.of("call", "replaced", "call"), seen);
+
+        page.hello("third");
+        assertEquals(List.of("call", "replaced", "call", "replaced"), seen);
+
+        PageRpc.deliver(page.window, RpcProtocol.PREFIX + "{\"t\":\"hello\",\"s\":\"evil\"}", "https://evil.example/");
+        assertEquals(4, seen.size(), "an untrusted page is not a page of this Rpc");
+    }
+
+    @Test
     void namesAndCodesAreValidated() {
         Rpc rpc = Rpc.create();
         assertThrows(IllegalArgumentException.class, () -> rpc.on("", c -> null));

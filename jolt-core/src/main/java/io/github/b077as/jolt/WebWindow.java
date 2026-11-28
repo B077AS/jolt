@@ -381,6 +381,26 @@ public interface WebWindow {
     void addInitScript(String script);
 
     /**
+     * Like {@link #addInitScript}, for a script that changes: the one set here under {@code name} before is replaced, and
+     * {@code null} or a blank script removes it. Typical for settings a page reads before its first paint, so that a
+     * reloaded page starts from the current ones:
+     *
+     * <pre>{@code
+     * window.setInitScript("settings", "window.settings = " + json + ";");   // again after every change
+     * }</pre>
+     *
+     * <p>It applies to documents loaded afterwards; the one showing is not touched. The script runs after those registered
+     * before it was last set, so do not rely on its place among other init scripts.
+     *
+     * @param name any text of your choosing; the names are this window's own
+     * @throws UnsupportedOperationException if this window cannot replace scripts (both of Jolt's backends can; on Linux
+     *                                       with WebKitGTK 2.32 or newer)
+     */
+    default void setInitScript(String name, String script) {
+        throw new UnsupportedOperationException("this window cannot replace init scripts");
+    }
+
+    /**
      * Registers a listener for strings the page sends with {@code window.jolt.postMessage(text)}.
      * Runs on the UI thread.
      */
@@ -538,6 +558,34 @@ public interface WebWindow {
      * or whose decision fails keeps the window open. There is one handler per window; {@code null} removes it.
      */
     void onCloseRequest(Supplier<CloseDecision> handler);
+
+    /**
+     * Asks the page whether the window may close. Only the page may know what would be lost, so it decides with a handler:
+     *
+     * <pre>{@code
+     * // page
+     * jolt.onCloseRequest(async (request) => {
+     *   if (!editor.isDirty()) return true;
+     *   request.bringToFront();                       // the window may be hidden or behind others
+     *   return await askTheUser('Discard changes?');  // true closes; anything else, or an error, keeps it open
+     * });
+     *
+     * // Java: for the close button ...
+     * window.onCloseRequest(() -> CloseDecision.when(window.askPageToClose()));
+     * // ... and for the application's own quit command, which no close request announces
+     * window.askPageToClose().thenAccept(close -> { if (close) app.quit(); });
+     * }</pre>
+     *
+     * <p>The result is {@code true} when the handler returns {@code true}, and also when there is nobody to ask: the page
+     * registered no handler, is not trusted, is gone, or did not respond within five seconds (a page that hangs cannot keep
+     * the window open). Once the handler has the question it may take as long as the user needs. The result is
+     * {@code false} when the handler says no, or when the page is replaced or crashes while deciding. While a question is
+     * waiting, asking again gives the same answer. The result completes on the UI thread. One handler per page: registering
+     * another replaces it, and the function {@code onCloseRequest} returns removes it.
+     */
+    default CompletableFuture<Boolean> askPageToClose() {
+        return CompletableFuture.completedFuture(true);
+    }
 
     /**
      * Asks the window to close as if the user had clicked its close button: it is hidden with {@link CloseBehavior#HIDE},

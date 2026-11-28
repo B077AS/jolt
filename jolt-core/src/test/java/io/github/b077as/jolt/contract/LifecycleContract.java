@@ -13,6 +13,7 @@ import io.github.b077as.jolt.DownloadRequest;
 import io.github.b077as.jolt.LoadFailure;
 import io.github.b077as.jolt.PageLoad;
 import io.github.b077as.jolt.ResourceOptions;
+import io.github.b077as.jolt.Rpc;
 import io.github.b077as.jolt.SecurityPolicy;
 import io.github.b077as.jolt.WebWindow;
 import io.github.b077as.jolt.WindowOptions;
@@ -804,6 +805,147 @@ public abstract class LifecycleContract {
         });
         assertTrue(hidden.getNow(false));
         assertEquals(0, asked.get());
+    }
+
+    // ---- the page's answer to a close question, init scripts set by name, replaced pages ----
+
+    /** A page whose close handler behaves as {@code use(mode)} last said; it reports when it is ready. */
+    private static final String ASKING = "<!doctype html><script>window.use = (mode) => {"
+            + "if (window.off) { window.off(); window.off = null; }"
+            + "if (mode === 'none') return;"
+            + "window.off = jolt.onCloseRequest((request) => {"
+            + "if (mode === 'yes') return true;"
+            + "if (mode === 'no') return false;"
+            + "if (mode === 'later') return new Promise((done) => setTimeout(() => done(true), 300));"
+            + "if (mode === 'throws') throw new Error('a bug in the handler');"
+            + "if (mode === 'truthy') return 'yes';"
+            + "if (mode === 'front') { request.bringToFront(); return false; }"
+            + "return new Promise(() => {});"
+            + "}); }; jolt.postMessage('ready');</script>";
+
+    @Test
+    public void thePageDecidesWhetherItsWindowMayClose() {
+        List<String> answers = new CopyOnWriteArrayList<>();
+        runApp(40, app -> {
+            WebWindow window = app.createWindow(small());
+            window.onMessage(ready -> {
+                CompletableFuture<Void> chain = window.askPageToClose().thenAccept(a -> answers.add("no handler " + a));
+                for (String mode : List.of("yes", "no", "later", "throws", "truthy", "none")) {
+                    chain = chain.thenCompose(v -> window.eval("use('" + mode + "'); 0"))
+                            .thenCompose(v -> window.askPageToClose())
+                            .thenAccept(a -> answers.add(mode + " " + a));
+                }
+                chain.thenRun(window::close);
+            });
+            window.loadHtml(ASKING);
+        });
+        assertEquals(List.of("no handler true", "yes true", "no false", "later true", "throws false", "truthy false", "none true"),
+                answers);
+    }
+
+    @Test
+    public void aPageReplacedWhileDecidingKeepsTheWindowAndAHungPageDoesNot() {
+        List<String> answers = new CopyOnWriteArrayList<>();
+        AtomicInteger pages = new AtomicInteger();
+        runApp(60, app -> {
+            WebWindow window = app.createWindow(small());
+            window.onMessage(ready -> {
+                if (pages.incrementAndGet() == 1) {
+                    window.eval("use('never'); 0").thenAccept(v -> {
+                        CompletableFuture<Boolean> deciding = window.askPageToClose();
+                        deciding.thenAccept(a -> answers.add("replaced " + a));
+                        // longer than a page has to respond: this one has the question, so it is waited for
+                        later(app, 6_500, () -> {
+                            answers.add("waiting " + !deciding.isDone());
+                            window.reload();
+                        });
+                    });
+                } else {
+                    window.eval("setTimeout(() => { for (;;) {} }, 0); 0").thenAccept(v -> later(app, 500, () -> {
+                        long start = System.nanoTime();
+                        window.askPageToClose().thenAccept(a -> {
+                            answers.add("hung " + a + " " + (System.nanoTime() - start > 4_000_000_000L));
+                            window.close();
+                        });
+                    }));
+                }
+            });
+            window.loadHtml(ASKING);
+        });
+        assertEquals(List.of("waiting true", "replaced false", "hung true true"), answers);
+    }
+
+    @Test
+    public void theCloseButtonAsksThePageWhichCanBringAHiddenWindowForward() {
+        List<String> steps = new CopyOnWriteArrayList<>();
+        AtomicInteger closed = new AtomicInteger();
+        runApp(40, app -> {
+            WebWindow window = app.createWindow(small().withVisible(false));
+            window.onClosed(closed::incrementAndGet);
+            window.onCloseRequest(() -> CloseDecision.when(window.askPageToClose()));
+            window.onMessage(ready -> window.eval("use('front'); 0").thenCompose(v -> window.askPageToClose()).thenAccept(answer -> {
+                steps.add("front " + answer);
+                eventually(window::isVisible, 5_000).thenAccept(visible -> app.dispatch(() -> {
+                    steps.add("visible " + visible);
+                    window.eval("use('no'); 0").thenAccept(refusing -> {
+                        clickCloseButton(window);
+                        later(app, 1_000, () -> {
+                            steps.add("open " + (closed.get() == 0));
+                            window.eval("use('yes'); 0").thenAccept(allowing -> clickCloseButton(window));
+                        });
+                    });
+                }));
+            }));
+            window.loadHtml(ASKING);
+        });
+        assertEquals(List.of("front false", "visible true", "open true"), steps);
+        assertEquals(1, closed.get());
+    }
+
+    @Test
+    public void anInitScriptSetByNameIsReplacedAndRemoved() {
+        List<String> seen = new CopyOnWriteArrayList<>();
+        runApp(30, app -> {
+            WebWindow window = app.createWindow(small());
+            window.addInitScript("window.kept = 'kept';");
+            window.setInitScript("settings", "window.seen = (window.seen || '') + 'first;';");
+            window.setInitScript("settings", "window.seen = (window.seen || '') + 'second;';"); // before the first is registered
+            window.setInitScript("never", null);
+            window.onMessage(message -> {
+                seen.add(message);
+                switch (seen.size()) {
+                    case 1 -> {
+                        window.setInitScript("settings", "window.seen = (window.seen || '') + 'third;';");
+                        window.reload();
+                    }
+                    case 2 -> {
+                        window.setInitScript("settings", null);
+                        window.reload();
+                    }
+                    default -> window.close();
+                }
+            });
+            window.loadHtml("<!doctype html><script>jolt.postMessage(`${window.seen} ${window.kept}`)</script>");
+        });
+        assertEquals(List.of("second; kept", "third; kept", "undefined kept"), seen);
+    }
+
+    @Test
+    public void aReloadedPageIsAnnouncedBeforeItsFirstCall() {
+        List<String> seen = new CopyOnWriteArrayList<>();
+        runApp(30, app -> {
+            WebWindow window = app.createWindow(small());
+            Rpc rpc = Rpc.create().on("hello", call -> {
+                boolean first = !seen.contains("replaced");
+                seen.add("call");
+                app.dispatch(first ? window::reload : window::close);
+                return null;
+            });
+            rpc.onPageReplaced(replaced -> seen.add("replaced"));
+            rpc.attach(window);
+            window.loadHtml("<!doctype html><script>jolt.call('hello')</script>");
+        });
+        assertEquals(List.of("call", "replaced", "call"), seen);
     }
 
     // ---- Content-Security-Policy ----
