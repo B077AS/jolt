@@ -9,6 +9,12 @@ The latest version is the one on [Maven Central](https://central.sonatype.com/ar
 ## Unreleased
 
 ### Added
+- **Refusing injected code (Windows):** `AppOptions.withRefuseInjectedCode(true)` keeps DLLs that other programs inject (audio
+  effects, lighting control, overlays) out of the Java process and out of WebView2's network service, which then runs in its
+  sandbox. WebView2's browser process cannot be restricted by an application. Off by default, because it also stops tools that
+  work by hooking into applications (some accessibility and input tools) from loading into the Java process. On one PC with
+  such a DLL installed, the first window took 53 ms to create instead of 840 ms and an empty page was on screen after 1.6 s
+  instead of 3.2 s; a PC without injected code should not expect that gain. Tested on Windows 11: `InjectedCodeTest`.
 - **Asking the page before closing:** `WebWindow.askPageToClose()` and the page's `jolt.onCloseRequest(handler)`. Use it for
   the close button (`CloseDecision.when(window.askPageToClose())`) and for an application's own quit command. Only an answer of
   `true` closes; a page with no handler, no page, or one that does not respond within five seconds does not keep the window open;
