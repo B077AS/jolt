@@ -145,7 +145,7 @@ class JoltViewTest {
     private void mouse(EventType<MouseEvent> type, double x, double y, MouseButton button) {
         fx(() -> {
             Point2D scene = view.localToScene(x, y), screen = view.localToScreen(x, y);
-            boolean down = type == MouseEvent.MOUSE_PRESSED || type == MouseEvent.MOUSE_DRAGGED;
+            boolean down = type == MouseEvent.MOUSE_PRESSED || type == MouseEvent.MOUSE_DRAGGED || type == MouseEvent.MOUSE_EXITED; // exited while held: pass the button
             // a made-up event takes scene coordinates, and works out the local ones itself
             Event.fireEvent(view, new MouseEvent(type, scene.getX(), scene.getY(), screen.getX(), screen.getY(), button, 1, false, false, false,
                     false, down && button == MouseButton.PRIMARY, down && button == MouseButton.MIDDLE, down && button == MouseButton.SECONDARY,
@@ -243,6 +243,52 @@ class JoltViewTest {
             }
         }
         throw new AssertionError("the view never took the " + wanted + " cursor at " + x + "," + y + "; it took " + cursors);
+    }
+
+    @Test
+    void aSelectionDragThatLeavesTheViewAndComesBackKeepsFollowingThePointer() throws Exception {
+        open();
+        view.page().loadHtml("""
+                <body style="margin:0;background:#282a36;color:#f8f8f2">
+                <p style="position:absolute;left:20px;top:20px;margin:0;font:20px monospace;white-space:nowrap">abcdefghijklmnopqrstuvwxyz0123456789</p>
+                <script>document.addEventListener('selectionchange', () => jolt.postMessage('sel:' + getSelection().toString().length));
+                addEventListener('load', () => jolt.postMessage('loaded'))</script></body>""");
+        next("loaded");
+        Thread.sleep(600);
+        mouse(MouseEvent.MOUSE_MOVED, 21, 30, MouseButton.NONE);
+        mouse(MouseEvent.MOUSE_PRESSED, 21, 30, MouseButton.PRIMARY);
+        Thread.sleep(150);
+        mouse(MouseEvent.MOUSE_DRAGGED, 110, 30, MouseButton.PRIMARY);
+        Thread.sleep(300);
+        int before = selected();
+        assertTrue(before > 3, "the drag selected something: " + before);
+        // out of the view with the button held (JavaFX says the pointer exited, and goes on sending drags to the node that was pressed)...
+        mouse(MouseEvent.MOUSE_EXITED, -40, 30, MouseButton.PRIMARY);
+        mouse(MouseEvent.MOUSE_DRAGGED, -60, 30, MouseButton.PRIMARY);
+        Thread.sleep(300);
+        // ...and back in, further along the line
+        mouse(MouseEvent.MOUSE_DRAGGED, 130, 30, MouseButton.PRIMARY);
+        Thread.sleep(150);
+        mouse(MouseEvent.MOUSE_DRAGGED, 240, 30, MouseButton.PRIMARY);
+        Thread.sleep(300);
+        int after = selected();
+        mouse(MouseEvent.MOUSE_RELEASED, 240, 30, MouseButton.PRIMARY);
+        assertTrue(after >= before + 8, "the selection kept following the pointer after it came back: " + before + " then " + after);
+    }
+
+    private int selection;
+
+    /** The length of the page's selection once it has stopped changing (it stays what it was if the page says nothing). */
+    private int selected() throws InterruptedException {
+        while (true) {
+            String m = messages.poll(700, TimeUnit.MILLISECONDS);
+            if (m == null) {
+                return selection;
+            }
+            if (m.startsWith("sel:")) {
+                selection = Integer.parseInt(m.substring(4));
+            }
+        }
     }
 
     @Test

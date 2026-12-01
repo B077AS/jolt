@@ -73,6 +73,8 @@ public class JoltView extends Region {
     private long attachedHandle;
     private Window handleWindow;
     private int attempts;
+    /** The pointer went out of the view while a button was held (a drag that carries on outside). */
+    private boolean leftWhileHeld;
     private static final int MAX_ATTEMPTS = 100;
     private static final System.Logger LOG = System.getLogger("io.github.b077as.jolt.javafx");
     private double scale = 1;
@@ -293,7 +295,16 @@ public class JoltView extends Region {
     private void installInput() {
         addEventHandler(MouseEvent.MOUSE_MOVED, e -> view.pointerMoved((int) Math.round(px(e.getX())), (int) Math.round(px(e.getY())), modifiers(e)));
         addEventHandler(MouseEvent.MOUSE_DRAGGED, e -> view.pointerMoved((int) Math.round(px(e.getX())), (int) Math.round(px(e.getY())), modifiers(e)));
-        addEventHandler(MouseEvent.MOUSE_EXITED, e -> view.pointerExited());
+        addEventHandler(MouseEvent.MOUSE_ENTERED, e -> leftWhileHeld = false);
+        addEventHandler(MouseEvent.MOUSE_EXITED, e -> {
+            if (e.isPrimaryButtonDown() || e.isSecondaryButtonDown() || e.isMiddleButtonDown()) {
+                // A drag (selecting text, dragging a scrollbar) that goes out of the view goes on: JavaFX keeps sending the drags to the node
+                // that was pressed, and the page must not be told the pointer left, or it ends the drag. It hears of it on release.
+                leftWhileHeld = true;
+                return;
+            }
+            view.pointerExited();
+        });
         addEventHandler(MouseEvent.MOUSE_PRESSED, e -> {
             requestFocus();
             EmbeddedView.Button button = buttonOf(e.getButton());
@@ -306,6 +317,10 @@ public class JoltView extends Region {
             EmbeddedView.Button button = buttonOf(e.getButton());
             if (button != null) {
                 view.pointerButton(button, false, 1, (int) Math.round(px(e.getX())), (int) Math.round(px(e.getY())), modifiers(e));
+            }
+            if (leftWhileHeld || e.getX() < 0 || e.getY() < 0 || e.getX() > getWidth() || e.getY() > getHeight()) {
+                leftWhileHeld = false;
+                view.pointerExited(); // the button went up outside the view: now the pointer has left
             }
             e.consume();
         });
