@@ -174,6 +174,7 @@ annotated controllers and generated TypeScript types (`rpc.writeTypeScript`).
 | Show progress and buttons on the taskbar, print to PDF | `setTaskbarProgress`, `setTaskbarButtons`, `printToPdf` |
 | Know when a page fails or crashes, ask before closing, save on shutdown, handle downloads | `onLoadFailed`, `onCrash`, `onCloseRequest`, `askPageToClose`, `app.onSessionEnd`, `onDownload` |
 | Use Spring Boot | `jolt-spring-boot-starter`, `JoltSpringApplication.run` |
+| Show a web page inside a JavaFX window, with JavaFX menus and modals over it | [below](#a-web-page-inside-a-javafx-window-jolt-javafx) |
 | Package the app, or make installs update themselves | `jpackage`, or [jpack](https://github.com/B077AS/jpack) |
 | Keep passwords and tokens in the OS keystore | [below](#saving-passwords-and-tokens-jolt-credentials) |
 
@@ -222,6 +223,27 @@ Linux uses the Secret Service through `libsecret` (`libsecret-1-0`) and needs a 
 `CredentialStoreUnavailableException` when there is none, so catch it and fall back. Call it off the UI thread: it can block while
 the user unlocks the keyring.
 
+## A web page inside a JavaFX window (`jolt-javafx`)
+
+An optional module for JavaFX applications. `JoltView` is an ordinary JavaFX `Region` that shows a web page, so one part of an
+application can be written in HTML and the rest stays JavaFX. The browser draws off-screen and JavaFX shows its pixels like an image, so
+JavaFX menus, modals, tooltips and animations can sit over the page, and the page can be clipped, faded or made transparent, which a web
+view in a window of its own cannot do:
+
+```java
+JoltFx.configure(AppOptions.of("com.example.chat"));                 // once, before the first view
+JoltView chat = new JoltView();
+chat.page().loadResources(AppResources.classpath("ui"), router);     // page() is a WebWindow: Rpc, eval, security, ...
+rpc.attach(chat.page());
+root.setCenter(chat);
+```
+
+Add `io.github.b077as:jolt-javafx:${jolt.version}`; it brings both backends, and you add JavaFX 24 or later yourself. It works on Windows
+(WebView2, Windows 10 1903 or later) and on Linux (WebKitGTK 4.1). Not supported yet: screen readers on Windows, dragging files into or
+out of the page, and input methods for Asian languages on Linux. A view costs the browser's own memory plus a buffer the size of the
+view, and CPU for every part of the page that changes; a still page costs almost nothing. JavaFX renders at 60 Hz unless you run with
+`-Djavafx.animation.pulse=<your screen's rate>`.
+
 ## When something goes wrong
 
 | Symptom | Likely cause |
@@ -248,6 +270,7 @@ mvn install            # builds everything and runs all tests (they open real wi
 | `jolt-win32` | Windows backend: Win32 window and WebView2, driven through COM vtables from Java |
 | `jolt-linux` | Linux backend: GTK 3 and WebKitGTK 4.1 over FFM |
 | `jolt-credentials` | OS keystore for passwords and tokens |
+| `jolt-javafx` | A web page as a JavaFX node (`JoltView`); the backends draw the page off-screen |
 | `jolt-spring-boot-starter` | Run a Spring Boot app in a window |
 
 `Application.run` turns the calling thread into the UI thread and runs the platform message loop; other threads go through `dispatch`.

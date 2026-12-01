@@ -40,6 +40,8 @@ import io.github.b077as.jolt.internal.ResourceService;
 import io.github.b077as.jolt.internal.SecurityGuard;
 import io.github.b077as.jolt.internal.HtmlPolicy;
 import io.github.b077as.jolt.internal.WindowEvents;
+import io.github.b077as.jolt.spi.EmbeddedView;
+import io.github.b077as.jolt.spi.EmbeddingHost;
 
 import java.lang.foreign.MemorySegment;
 import java.nio.charset.StandardCharsets;
@@ -62,7 +64,7 @@ import java.util.function.Supplier;
  * <p>Public methods may be called from any thread; they hop to the UI thread. Unlike WebView2, WebKitGTK creates
  * the web view synchronously, so the window is ready as soon as the constructor returns.
  */
-final class LinuxWindow implements WebWindow, NativeResourceHost, NativeDialogHost, NativeFileDragHost, FrameProtocol.Host {
+final class LinuxWindow implements WebWindow, NativeResourceHost, NativeDialogHost, NativeFileDragHost, FrameProtocol.Host, EmbeddedView {
 
     private static final System.Logger LOG = System.getLogger("io.github.b077as.jolt.linux");
     /** Name of the {@code window.webkit.messageHandlers.<name>} channel; must match the bridge script. */
@@ -70,6 +72,17 @@ final class LinuxWindow implements WebWindow, NativeResourceHost, NativeDialogHo
 
     private final LinuxApplication app;
     private final WindowOptions options;
+    /** Not null for a view drawn into another toolkit (JavaFX): the window is then an off-screen one, with none of a window's chrome. */
+    private final EmbeddingHost embedding;
+    private volatile boolean viewActive = true;
+    private volatile boolean viewFocused;
+    private int viewWidth = 1, viewHeight = 1;
+    private double viewScale = 1;
+    private boolean dirty;
+    private int dirtyX0, dirtyY0, dirtyX1, dirtyY1;
+    private MemorySegment lastTarget = MemorySegment.NULL;
+    private int lastStride;
+    private MemorySegment[] cairoTarget;
     private final SecurityGuard guard;
     private final WindowEvents events;
     private final GtkPageEvents pageEvents;
@@ -120,25 +133,35 @@ final class LinuxWindow implements WebWindow, NativeResourceHost, NativeDialogHo
 
     /** Must be called on the UI thread. */
     LinuxWindow(LinuxApplication app, WindowOptions options) {
+        this(app, options, null);
+    }
+
+    /** Must be called on the UI thread. @param embedding the toolkit that shows this view, or {@code null} for a window of its own */
+    LinuxWindow(LinuxApplication app, WindowOptions options, EmbeddingHost embedding) {
         this.app = app;
         this.options = options;
+        this.embedding = embedding;
         this.guard = new SecurityGuard(options.security(), app::dispatch);
         this.events = new WindowEvents(app::dispatch, guard);
         this.pageEvents = new GtkPageEvents(events);
         this.appDownloads = new GtkAppDownloads(pageEvents);
 
-        window = Gtk.windowNew();
-        Gtk.windowSetTitle(window, options.title());
-        Gtk.windowSetDefaultSize(window, options.width(), options.height());
-        if (options.frameless()) {
-            Gtk.windowSetDecorated(window, false); // the page draws the title bar
-        }
-        if (!options.resizable()) {
-            Gtk.windowSetResizable(window, false);
-        }
-        // A closed owner, or one from another application, is ignored.
-        if (options.owner() instanceof LinuxWindow owner && owner.app == app && !owner.destroyed) {
-            Gtk.windowSetOwner(window, owner.window);
+        if (embedding != null) {
+            window = GtkEmbed.offscreenWindowNew(); // never on screen: its pixels are copied into the toolkit's image
+        } else {
+            window = Gtk.windowNew();
+            Gtk.windowSetTitle(window, options.title());
+            Gtk.windowSetDefaultSize(window, options.width(), options.height());
+            if (options.frameless()) {
+                Gtk.windowSetDecorated(window, false); // the page draws the title bar
+            }
+            if (!options.resizable()) {
+                Gtk.windowSetResizable(window, false);
+            }
+            // A closed owner, or one from another application, is ignored.
+            if (options.owner() instanceof LinuxWindow owner && owner.app == app && !owner.destroyed) {
+                Gtk.windowSetOwner(window, owner.window);
+            }
         }
 
         contentManager = Gtk.newUserContentManager();
@@ -153,6 +176,10 @@ final class LinuxWindow implements WebWindow, NativeResourceHost, NativeDialogHo
             // after the bridge: the frame script talks through window.jolt
             Gtk.addUserScript(contentManager, FrameScript.build("linux", options.resizable()), Gtk.USER_CONTENT_INJECT_TOP_FRAME);
         }
+        if (embedding != null) {
+            // the cursor and the tooltip of the page, for the toolkit to show: the web view has no window of its own to do it in
+            Gtk.addUserScript(contentManager, EmbeddedHover.script(), Gtk.USER_CONTENT_INJECT_TOP_FRAME);
+        }
         webView = Gtk.newWebView(app.webContext(), contentManager);
         Gtk.setDeveloperExtras(webView, options.devTools());
         GtkMedia.enable(webView);
@@ -160,8 +187,13 @@ final class LinuxWindow implements WebWindow, NativeResourceHost, NativeDialogHo
         this.id = app.register(this);
         MemorySegment key = MemorySegment.ofAddress(id);
         Gtk.connect(window, "destroy", Callbacks.DESTROY, key);
-        Gtk.connect(window, "delete-event", Callbacks.DELETE_EVENT, key);
-        Gtk.connect(window, "window-state-event", Callbacks.WINDOW_STATE, key);
+        if (embedding == null) {
+            Gtk.connect(window, "delete-event", Callbacks.DELETE_EVENT, key);
+            Gtk.connect(window, "window-state-event", Callbacks.WINDOW_STATE, key);
+        } else {
+            Gtk.connect(window, "damage-event", Callbacks.DAMAGE, key);
+            Gtk.connect(webView, "show-option-menu", Callbacks.SHOW_OPTION_MENU, key);
+        }
         Gtk.connect(contentManager, "script-message-received::" + MESSAGE_HANDLER, Callbacks.SCRIPT_MESSAGE, key);
         Gtk.connect(webView, "close", Callbacks.WEB_VIEW_CLOSE, key);
         Gtk.connect(webView, "decide-policy", Callbacks.DECIDE_POLICY, key);
@@ -169,39 +201,46 @@ final class LinuxWindow implements WebWindow, NativeResourceHost, NativeDialogHo
         Gtk.connect(webView, "load-changed", Callbacks.LOAD_CHANGED, key);
         Gtk.connect(webView, "load-failed", Callbacks.LOAD_FAILED, key);
         Gtk.connect(webView, "web-process-terminated", Callbacks.PROCESS_TERMINATED, key);
-        Gtk.connect(webView, "drag-data-received", Callbacks.DRAG_DATA_RECEIVED, key);
-        Gtk.connect(webView, "drag-drop", Callbacks.DRAG_DROP, key);
-        Gtk.connect(webView, "drag-data-get", Callbacks.DRAG_DATA_GET, key);
-        Gtk.connect(webView, "drag-end", Callbacks.DRAG_END, key);
-        Gtk.connect(webView, "drag-failed", Callbacks.DRAG_FAILED, key);
+        if (embedding == null) { // dragging files in and out is for windows
+            Gtk.connect(webView, "drag-data-received", Callbacks.DRAG_DATA_RECEIVED, key);
+            Gtk.connect(webView, "drag-drop", Callbacks.DRAG_DROP, key);
+            Gtk.connect(webView, "drag-data-get", Callbacks.DRAG_DATA_GET, key);
+            Gtk.connect(webView, "drag-end", Callbacks.DRAG_END, key);
+            Gtk.connect(webView, "drag-failed", Callbacks.DRAG_FAILED, key);
+        }
         // Always connected: the handler asks the window, which suppresses the web view's menu unless devtools are on or a provider is set
         Gtk.connect(webView, "context-menu", Callbacks.CONTEXT_MENU, key);
 
         // Appearance first, so the window never shows in the wrong colours or without its icon.
-        if (options.titleBarScheme() != null) {
+        if (embedding == null && options.titleBarScheme() != null) {
             Gtk.setPreferDarkTheme(options.titleBarScheme() == ColorScheme.DARK);
         }
-        if (options.icon() != null && !Gtk.setWindowIcon(window, options.icon())) {
+        if (embedding == null && options.icon() != null && !Gtk.setWindowIcon(window, options.icon())) {
             LOG.log(System.Logger.Level.WARNING, "The window icon could not be decoded; it must be PNG or ICO data");
         }
-        app.installDesktopIcon(options.title(), options.icon());
+        if (embedding == null) {
+            app.installDesktopIcon(options.title(), options.icon());
+        }
         if (options.backgroundRgb() != null) {
             Gtk.setBackgroundColor(webView, options.backgroundRgb());
         }
 
-        if (options.resizable() && (options.minWidth() > 0 || options.minHeight() > 0)) {
+        if (embedding == null && options.resizable() && (options.minWidth() > 0 || options.minHeight() > 0)) {
             Gtk.windowSetMinSize(window, options.minWidth(), options.minHeight());
         }
 
         Gtk.containerAdd(window, webView);
         Gtk.widgetShow(webView);
-        if (options.maximized() && options.resizable()) {
+        if (embedding != null) {
+            GtkEmbed.setSizeRequest(webView, viewWidth, viewHeight);
+            GtkEmbed.showAll(window);
+        } else if (options.maximized() && options.resizable()) {
             Gtk.windowMaximize(window); // before the window is shown this sets the state it opens in
             maximizeWhenShown = true;
         } else if (options.centered()) {
             Gtk.windowSetPosition(window, Gtk.WIN_POS_CENTER);
         }
-        if (options.visible()) {
+        if (embedding == null && options.visible()) {
             Gtk.widgetShow(window);
             shown = true;
             visible = true;
@@ -486,6 +525,9 @@ final class LinuxWindow implements WebWindow, NativeResourceHost, NativeDialogHo
 
     @Override
     public void setTitle(String title) {
+        if (embedding != null) {
+            return;
+        }
         app.dispatch(() -> {
             if (!destroyed) {
                 Gtk.windowSetTitle(window, title);
@@ -495,6 +537,9 @@ final class LinuxWindow implements WebWindow, NativeResourceHost, NativeDialogHo
 
     @Override
     public void setIcon(byte[] png) {
+        if (embedding != null) {
+            return;
+        }
         byte[] copy = png == null ? null : png.clone();
         app.dispatch(() -> {
             if (!destroyed && copy != null && !Gtk.setWindowIcon(window, copy)) {
@@ -508,6 +553,9 @@ final class LinuxWindow implements WebWindow, NativeResourceHost, NativeDialogHo
 
     @Override
     public void setTitleBarScheme(ColorScheme scheme) {
+        if (embedding != null) {
+            return;
+        }
         app.dispatch(() -> {
             if (!destroyed && scheme != null) {
                 Gtk.setPreferDarkTheme(scheme == ColorScheme.DARK);
@@ -532,6 +580,9 @@ final class LinuxWindow implements WebWindow, NativeResourceHost, NativeDialogHo
 
     @Override
     public void setSize(int width, int height) {
+        if (embedding != null) {
+            return;
+        }
         app.dispatch(() -> {
             if (!destroyed) {
                 Gtk.windowResize(window, width, height);
@@ -541,6 +592,9 @@ final class LinuxWindow implements WebWindow, NativeResourceHost, NativeDialogHo
 
     @Override
     public void show() {
+        if (embedding != null) {
+            return;
+        }
         app.dispatch(() -> {
             if (!destroyed) {
                 Gtk.widgetShow(window);
@@ -554,6 +608,9 @@ final class LinuxWindow implements WebWindow, NativeResourceHost, NativeDialogHo
 
     @Override
     public void hide() {
+        if (embedding != null) {
+            return;
+        }
         app.dispatch(() -> {
             if (!destroyed) {
                 Gtk.widgetHide(window);
@@ -564,6 +621,9 @@ final class LinuxWindow implements WebWindow, NativeResourceHost, NativeDialogHo
 
     @Override
     public void minimize() {
+        if (embedding != null) {
+            return;
+        }
         app.dispatch(() -> {
             if (!destroyed) {
                 Gtk.windowIconify(window);
@@ -578,16 +638,22 @@ final class LinuxWindow implements WebWindow, NativeResourceHost, NativeDialogHo
 
     @Override
     public boolean isMinimized() {
-        return iconified;
+        return embedding == null && iconified;
     }
 
     @Override
     public boolean isFocused() {
+        if (embedding != null) {
+            return viewFocused && !destroyed;
+        }
         return focused && visible && !iconified && !destroyed;
     }
 
     @Override
     public boolean isVisible() {
+        if (embedding != null) {
+            return viewActive && !destroyed;
+        }
         return visible;
     }
 
@@ -633,6 +699,9 @@ final class LinuxWindow implements WebWindow, NativeResourceHost, NativeDialogHo
 
     @Override
     public void focus() {
+        if (embedding != null) {
+            return;
+        }
         app.dispatch(() -> {
             if (!destroyed) {
                 Gtk.windowDeiconify(window);
@@ -647,6 +716,9 @@ final class LinuxWindow implements WebWindow, NativeResourceHost, NativeDialogHo
 
     @Override
     public void maximize() {
+        if (embedding != null) {
+            return;
+        }
         app.dispatch(() -> {
             if (!destroyed && options.resizable()) {
                 Gtk.windowMaximize(window);
@@ -659,6 +731,9 @@ final class LinuxWindow implements WebWindow, NativeResourceHost, NativeDialogHo
 
     @Override
     public void restore() {
+        if (embedding != null) {
+            return;
+        }
         app.dispatch(() -> {
             if (!destroyed) {
                 maximizeWhenShown = false;
@@ -674,6 +749,9 @@ final class LinuxWindow implements WebWindow, NativeResourceHost, NativeDialogHo
 
     @Override
     public void setFullscreen(boolean on) {
+        if (embedding != null) {
+            return;
+        }
         app.dispatch(() -> {
             if (destroyed) {
                 return;
@@ -817,7 +895,9 @@ final class LinuxWindow implements WebWindow, NativeResourceHost, NativeDialogHo
                 int[] geometry = Gtk.windowGeometry(window);
                 Gtk.windowResize(window, geometry[2], Math.max(1, geometry[3] + taken));
             } else {
-                Gtk.windowSetDefaultSize(window, options.width(), options.height() + menuBarHeight);
+                if (embedding == null) {
+                    Gtk.windowSetDefaultSize(window, options.width(), options.height() + menuBarHeight);
+                }
             }
         }
     }
@@ -838,6 +918,9 @@ final class LinuxWindow implements WebWindow, NativeResourceHost, NativeDialogHo
      * @return true to stop the web view from showing its own menu
      */
     boolean onContextMenu(MemorySegment event, MemorySegment hit) {
+        if (embedding != null) {
+            return embeddedContextMenu(event, hit);
+        }
         ContextMenuProvider provider = contextMenuProvider;
         if (provider == null || destroyed || !GtkMenus.available()) {
             return !options.devTools(); // as before there were providers: no menu, unless the developer tools want theirs
@@ -1109,6 +1192,12 @@ final class LinuxWindow implements WebWindow, NativeResourceHost, NativeDialogHo
         if (!guard.allowMessageFrom(source)) {
             return;
         }
+        if (embedding != null && EmbeddedHover.isHover(text)) {
+            EmbeddedHover.Hover hover = EmbeddedHover.parse(text);
+            embedding.cursorChanged(hover.cursor());
+            embedding.tooltipChanged(hover.title());
+            return; // never reaches the application's message listeners
+        }
         if (DownloadNameScript.isNameMessage(text)) {
             appDownloads.nameReported(text);
             return; // never reaches the application's message listeners
@@ -1203,6 +1292,256 @@ final class LinuxWindow implements WebWindow, NativeResourceHost, NativeDialogHo
         return true;
     }
 
+    // ---- EmbeddedView: a view drawn into another toolkit (UI thread) ----
+
+    private void requireEmbedded() {
+        if (embedding == null) {
+            throw new IllegalStateException("this is a window of its own, not a view in another toolkit");
+        }
+    }
+
+    @Override
+    public void attach() {
+        // WebKitGTK needs no window of the other toolkit: the web view lives in its own off-screen window from the start
+    }
+
+    @Override
+    public void layout(int x, int y, int width, int height, double scale) {
+        requireEmbedded();
+        int w = Math.max(1, width), h = Math.max(1, height);
+        boolean resized = w != viewWidth || h != viewHeight, scaled = scale != viewScale;
+        viewWidth = w;
+        viewHeight = h;
+        viewScale = scale;
+        if (destroyed) {
+            return;
+        }
+        if (scaled) {
+            GtkEmbed.setZoom(webView, scale); // the page is laid out in the window's logical pixels and drawn in its physical ones
+        }
+        if (resized || scaled) {
+            GtkEmbed.setSizeRequest(webView, w, h);
+            Gtk.windowResize(window, w, h);
+            markAllDirty();
+            GtkEmbed.queueDraw(webView);
+        }
+    }
+
+    @Override
+    public void setActive(boolean active) {
+        requireEmbedded();
+        viewActive = active;
+        if (destroyed) {
+            return;
+        }
+        if (active) {
+            GtkEmbed.showAll(window);
+        } else {
+            Gtk.widgetHide(window); // the page then knows it is hidden, and WebKit stops painting
+        }
+    }
+
+    private void markAllDirty() {
+        dirty = true;
+        dirtyX0 = dirtyY0 = 0;
+        dirtyX1 = dirtyY1 = Integer.MAX_VALUE;
+    }
+
+    /** The off-screen window's {@code damage-event}: part of what it draws has changed. */
+    void onDamage(MemorySegment event) {
+        if (embedding == null || destroyed) {
+            return;
+        }
+        MemorySegment area = event.reinterpret(40); // GdkEventExpose: area at 20
+        int x = area.get(java.lang.foreign.ValueLayout.JAVA_INT, 20), y = area.get(java.lang.foreign.ValueLayout.JAVA_INT, 24);
+        int w = area.get(java.lang.foreign.ValueLayout.JAVA_INT, 28), h = area.get(java.lang.foreign.ValueLayout.JAVA_INT, 32);
+        if (!dirty) {
+            dirty = true;
+            dirtyX0 = x;
+            dirtyY0 = y;
+            dirtyX1 = x + w;
+            dirtyY1 = y + h;
+        } else {
+            dirtyX0 = Math.min(dirtyX0, x);
+            dirtyY0 = Math.min(dirtyY0, y);
+            dirtyX1 = Math.max(dirtyX1, x + w);
+            dirtyY1 = Math.max(dirtyY1, y + h);
+        }
+        embedding.frameReady();
+    }
+
+    @Override
+    public int[] takeFrame(MemorySegment target, int strideBytes, int width, int height) {
+        requireEmbedded();
+        if (destroyed || strideBytes <= 0) {
+            return null;
+        }
+        if (!target.equals(lastTarget) || strideBytes != lastStride) { // a new buffer: it has nothing in it yet
+            GtkEmbed.releaseTarget(cairoTarget);
+            cairoTarget = GtkEmbed.targetFor(target, strideBytes, (int) (target.byteSize() / strideBytes));
+            lastTarget = target;
+            lastStride = strideBytes;
+            markAllDirty();
+        }
+        if (!dirty) {
+            return null;
+        }
+        MemorySegment source = GtkEmbed.offscreenSurface(window);
+        int x0 = Math.max(0, dirtyX0), y0 = Math.max(0, dirtyY0), x1 = Math.min(width, dirtyX1), y1 = Math.min(height, dirtyY1);
+        dirty = false;
+        if (source.equals(MemorySegment.NULL) || x1 <= x0 || y1 <= y0) {
+            return null;
+        }
+        GtkEmbed.copy(source, cairoTarget, x0, y0, x1 - x0, y1 - y0); // straight from the off-screen window into JavaFX's buffer
+        return new int[] {x0, y0, x1 - x0, y1 - y0};
+    }
+
+    @Override
+    public boolean forwardsKeys() {
+        return true; // there is no window of its own for the keyboard to go to: the toolkit hands the keys over
+    }
+
+    @Override
+    public void pointerMoved(int x, int y, int modifiers) {
+        if (!destroyed) {
+            GtkEmbed.motion(webView, x, y, modifiers);
+        }
+    }
+
+    @Override
+    public void pointerButton(Button button, boolean down, int clicks, int x, int y, int modifiers) {
+        if (!destroyed) {
+            GtkEmbed.button(webView, button, down, x, y, modifiers);
+        }
+    }
+
+    @Override
+    public void pointerExited() {
+        if (!destroyed) {
+            GtkEmbed.leave(webView);
+        }
+    }
+
+    @Override
+    public void wheel(int x, int y, double deltaX, double deltaY, int modifiers) {
+        if (!destroyed) {
+            GtkEmbed.scroll(webView, x, y, deltaX, deltaY, modifiers);
+        }
+    }
+
+    @Override
+    public void key(boolean down, String key, int modifiers) {
+        int keyval = GtkEmbed.keyval(key);
+        if (!destroyed && keyval != 0) {
+            GtkEmbed.key(webView, down, keyval, modifiers);
+        }
+    }
+
+    @Override
+    public void text(String text) {
+        if (destroyed) {
+            return;
+        }
+        text.codePoints().forEach(codePoint -> {
+            int keyval = GtkEmbed.keyvalOf(codePoint);
+            if (keyval != 0) {
+                GtkEmbed.key(webView, true, keyval, 0);
+                GtkEmbed.key(webView, false, keyval, 0);
+            }
+        });
+    }
+
+    @Override
+    public void focusChanged(boolean focused) {
+        viewFocused = focused;
+        if (!destroyed) {
+            GtkEmbed.focus(window, webView, focused);
+        }
+    }
+
+    @Override
+    public void makeBackgroundTransparent() {
+        app.dispatch(() -> {
+            if (!destroyed) {
+                GtkEmbed.setTransparentBackground(webView);
+            }
+        });
+    }
+
+    /** A right click, with the application's menu provider: its menu is shown by the toolkit. The web view's own menu cannot be shown from an off-screen window. */
+    private boolean embeddedContextMenu(MemorySegment event, MemorySegment hit) {
+        ContextMenuProvider provider = contextMenuProvider;
+        if (provider == null || destroyed || !GtkMenus.available()) {
+            return true;
+        }
+        try {
+            String page = Gtk.webViewUri(webView);
+            io.github.b077as.jolt.ContextMenuInfo found = GtkMenus.describe(hit, event, page == null ? "" : page);
+            // the event is in device pixels, the info in logical ones
+            io.github.b077as.jolt.ContextMenuInfo info = new io.github.b077as.jolt.ContextMenuInfo((int) Math.round(found.x() / viewScale),
+                    (int) Math.round(found.y() / viewScale), found.pageUrl(), found.linkUrl(), found.sourceUrl(), found.editable(),
+                    found.hasSelection(), found.selectedText());
+            Menu menu = provider.menuFor(info);
+            if (menu != null && !menu.items().isEmpty()) {
+                app.dispatch(() -> { // not inside the signal
+                    if (!destroyed) {
+                        embedding.showMenu(menu, info.x(), info.y());
+                    }
+                });
+            }
+        } catch (RuntimeException e) {
+            LOG.log(System.Logger.Level.ERROR, "the context menu failed", e);
+        }
+        return true;
+    }
+
+    /** A {@code <select>} was opened: the toolkit shows the list, and what it picks is handed back to the page. */
+    boolean onShowOptionMenu(MemorySegment menu, MemorySegment rectangle) {
+        if (embedding == null || destroyed) {
+            return false;
+        }
+        MemorySegment held = GtkEmbed.ref(menu); // the menu lives until the toolkit has answered
+        int count = GtkEmbed.optionCount(held);
+        List<String> labels = new ArrayList<>();
+        List<Boolean> disabled = new ArrayList<>();
+        int selected = -1;
+        for (int i = 0; i < count; i++) {
+            MemorySegment item = GtkEmbed.optionItem(held, i);
+            labels.add(GtkEmbed.optionLabel(item));
+            disabled.add(GtkEmbed.optionDisabled(item));
+            if (GtkEmbed.optionSelected(item)) {
+                selected = i;
+            }
+        }
+        MemorySegment area = rectangle.reinterpret(16); // GdkRectangle: x, y, width, height in device pixels
+        double scale = viewScale;
+        EmbeddingHost.OptionMenu list = new EmbeddingHost.OptionMenu(labels, disabled, selected,
+                (int) Math.round(area.get(java.lang.foreign.ValueLayout.JAVA_INT, 0) / scale),
+                (int) Math.round(area.get(java.lang.foreign.ValueLayout.JAVA_INT, 4) / scale),
+                (int) Math.round(area.get(java.lang.foreign.ValueLayout.JAVA_INT, 8) / scale),
+                (int) Math.round(area.get(java.lang.foreign.ValueLayout.JAVA_INT, 12) / scale),
+                index -> app.dispatch(() -> {
+                    if (!destroyed) {
+                        GtkEmbed.optionActivate(held, index);
+                    }
+                    Gtk.unref(held);
+                }),
+                () -> app.dispatch(() -> {
+                    if (!destroyed) {
+                        GtkEmbed.optionClose(held);
+                    }
+                    Gtk.unref(held);
+                }));
+        app.dispatch(() -> { // not inside the signal
+            if (!destroyed) {
+                embedding.optionMenu(list);
+            } else {
+                Gtk.unref(held);
+            }
+        });
+        return true;
+    }
+
     void onDestroyed() {
         if (destroyed) {
             return;
@@ -1227,6 +1566,8 @@ final class LinuxWindow implements WebWindow, NativeResourceHost, NativeDialogHo
             menuBar.release(); // the widgets go with the window; only the callbacks have to be forgotten
             menuBar = null;
         }
+        GtkEmbed.releaseTarget(cairoTarget);
+        cairoTarget = null;
         Gtk.unref(contentManager); // the web view holds its own reference and is destroyed with the window
         contentManager = webView = window = MemorySegment.NULL;
         app.windowDestroyed(id);

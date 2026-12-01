@@ -1,10 +1,45 @@
 # Changelog
 
-All published versions of Jolt, newest first. Every module (`jolt-core`, `jolt-win32`, `jolt-linux`, `jolt-credentials`, `jolt-spring-boot-starter`) is
+All published versions of Jolt, newest first. Every module (`jolt-core`, `jolt-win32`, `jolt-linux`, `jolt-credentials`, `jolt-javafx`, `jolt-spring-boot-starter`) is
 released with the same version number. Jolt is early software (version 0.x): APIs can still change between versions, and
 this file says when they do.
 
 The latest version is the one on [Maven Central](https://central.sonatype.com/artifact/io.github.b077as/jolt-core).
+
+## Unreleased
+
+### Added
+- **`jolt-javafx`: a web page as a JavaFX node.** `JoltView` is a `Region`; `view.page()` is a `WebWindow`, so `loadResources` with a `Router`,
+  `loadHtml`, `eval`, messages, `Rpc`, the `SecurityPolicy`, downloads, load and crash events, `setContextMenu` and `edit` work on it as they do
+  on a window. The browser draws off-screen and JavaFX shows its pixels like an image, so JavaFX menus, modals, tooltips and animations
+  can sit over the page, which a web view in a window of its own cannot allow; the page can also be clipped, faded, rotated or made
+  transparent (`makeBackgroundTransparent`). Pointer, wheel, keyboard and focus go to the page; the page's cursor is the view's cursor; a
+  context menu provider's `Menu` is shown as a JavaFX `ContextMenu`. `JoltFx.configure(AppOptions)` sets the data directory.
+  - **Windows** (Windows 10 1903 or later): WebView2 in visual hosting mode, captured with Windows.Graphics.Capture and copied, changed
+    rectangle by rectangle, into a JavaFX `PixelBuffer`. The web view is a child of the stage's window, so it gets the keyboard (and input
+    methods) from the system; Tab leaves the page into the JavaFX controls and shortcut keys reach the scene. The browser's own
+    drop-down lists, tooltips and context menus appear in the right place, also after the window moves. Tested on Windows 11: pixels
+    equal the browser's at 100%, 125% and 150% scaling, 145 frames a second reach JavaFX at 1920x1009, and the delay from a change in the
+    page to it being on screen is about the same as in a window of its own once JavaFX renders at the screen's rate
+    (`-Djavafx.animation.pulse`).
+  - **Linux**: WebKitGTK in a `GtkOffscreenWindow` on JavaFX's own GTK thread; the pointer and keys are handed over as GDK events,
+    drop-down lists become JavaFX menus, the cursor and tooltips come from a small script in the page. Tested on Linux in Docker (X11,
+    software rendering).
+  - Tested (`JoltViewTest`, 13 tests in a real window on both systems, with made-up JavaFX events so that the pointer is never moved):
+    pixels, JavaFX nodes drawn over the page (checked in a scene snapshot, which a native window could not appear in), clip and opacity,
+    clicks and cursors, resizing, a context menu provider, `Rpc` with a `Router` over the app's own origin, the security policy,
+    transparency, a hidden view that keeps its last pixels, disposing, and typed text on Linux.
+- **The platform SPI** (`io.github.b077as.jolt.spi`) has `Platform.supportsEmbedding`, `createEmbeddedView` and `findNativeWindow`, with
+  `EmbeddedView` (what a backend gives a toolkit: layout, frames, input) and `EmbeddingHost` (what the toolkit gives the backend).
+
+### Not yet verified
+- `jolt-javafx` on Linux with a real GPU, under Wayland (JavaFX runs on XWayland there) and with WebKitGTK's hardware rendering; on
+  Windows 10; with several monitors of different scaling; and with a screen reader (the page is not visible to one on Windows).
+- Not supported yet: dragging files into or out of the page, input methods for Asian languages on Linux, Tab leaving the page on Linux.
+
+### Changed
+- `WebView2Abi` was generated again with the visual-hosting interfaces added (`ICoreWebView2CompositionController`, `Environment3`,
+  `Controller3` and the handlers); the interfaces that were there before are unchanged.
 
 ## 0.5.2 - 2026-12-01
 
