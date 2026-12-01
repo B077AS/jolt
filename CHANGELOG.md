@@ -6,7 +6,7 @@ this file says when they do.
 
 The latest version is the one on [Maven Central](https://central.sonatype.com/artifact/io.github.b077as/jolt-core).
 
-## Unreleased
+## 0.5.2 - 2026-12-01
 
 ### Added
 - **Refusing injected code (Windows):** `AppOptions.withRefuseInjectedCode(true)` keeps DLLs that other programs inject (audio
