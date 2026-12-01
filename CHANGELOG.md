@@ -6,6 +6,45 @@ this file says when they do.
 
 The latest version is the one on [Maven Central](https://central.sonatype.com/artifact/io.github.b077as/jolt-core).
 
+## 0.5.2 - 2026-12-01
+
+### Added
+- **Refusing injected code (Windows):** `AppOptions.withRefuseInjectedCode(true)` keeps DLLs that other programs inject (audio
+  effects, lighting control, overlays) out of the Java process and out of WebView2's network service, which then runs in its
+  sandbox. WebView2's browser process cannot be restricted by an application. Off by default, because it also stops tools that
+  work by hooking into applications (some accessibility and input tools) from loading into the Java process. On one PC with
+  such a DLL installed, the first window took 53 ms to create instead of 840 ms and an empty page was on screen after 1.6 s
+  instead of 3.2 s; a PC without injected code should not expect that gain. Tested on Windows 11: `InjectedCodeTest`.
+- **Asking the page before closing:** `WebWindow.askPageToClose()` and the page's `jolt.onCloseRequest(handler)`. Use it for
+  the close button (`CloseDecision.when(window.askPageToClose())`) and for an application's own quit command. Only an answer of
+  `true` closes; a page with no handler, no page, or one that does not respond within five seconds does not keep the window open;
+  a page replaced or crashed while deciding does. `request.bringToFront()` shows the window before the user is asked. Tested:
+  `WindowEventsTest` and three contract tests in a real web view.
+- **`WebWindow.setInitScript(name, script)`:** an init script that can be replaced and removed, for settings a page reads before
+  its first paint. On Linux it needs WebKitGTK 2.32 or newer. Tested in a real web view, including two changes in a row.
+- **`Rpc.onPageReplaced`:** called when a window shows a new document (reload, reloaded crash, navigation), before any of its
+  calls is handled, so an application can drop what it held for the earlier page. Tested: `RpcTest` and a contract test.
+- **`SecurityPolicy.withCspSource` / `withoutCspSource`:** change one directive of the Content-Security-Policy instead of
+  editing the default text. Tested: `CspTest`.
+- **Spring Boot:** `jolt.window.recover-from-crashes` (on by default).
+
+### Changed
+- **Spring Boot: a page whose process crashes is now loaded again, and a lost web view ends the application** instead of leaving
+  a blank window. `jolt.window.recover-from-crashes=false` restores the earlier behaviour.
+- A warning is logged when a channel is opened (`openChannel`, pop-out windows, `jolt.saveAs`, `jolt.notify`) under a
+  Content-Security-Policy that refuses it. The documentation of the default policy now names all of these as users of its
+  `ws://127.0.0.1:*` source; before, it named only channels and `jolt.saveAs`, and removing the source broke pop-out windows
+  without a word from Java.
+- TypeScript declarations follow a type-use `@Nullable` inside a type (`List<@Nullable String>`), and on what a `@JoltRpc` method
+  returns or takes.
+
+### Fixed
+- **Spring Boot: the context is closed when Windows signs out or shuts down.** Until now the process ended without destroying
+  the beans.
+- **Spring Boot: a first page that cannot be loaded is reported in the window.** An HTTP error answer is left as the server
+  wrote it.
+- A crashed page no longer logs a "postMessage failed" warning for every message that was on its way.
+
 ## 0.5.1 - 2026-11-28
 
 ### Added

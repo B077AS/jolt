@@ -182,4 +182,130 @@ class WindowEventsTest {
         assertEquals(4, asked.get());
         assertEquals(0, closed.get());
     }
+
+    // ---- asking the page ----
+
+    private static final String PAGE = SecurityPolicy.APP_ORIGIN + "/index.html";
+
+    /** The page's eval: records the scripts and says the page could be asked. */
+    private final List<String> asked = new ArrayList<>();
+
+    private CompletableFuture<String> reachablePage(String script) {
+        asked.add(script);
+        return CompletableFuture.completedFuture("true");
+    }
+
+    private void says(long id, String verb) {
+        events.pageAnswered("\u0001jolt-close:" + id + ":" + verb, PAGE, () -> asked.add("front"));
+        run();
+    }
+
+    @Test
+    void thePageDecidesAndOnlyYesCloses() {
+        CompletableFuture<Boolean> first = events.askPage(this::reachablePage);
+        run();
+        assertEquals(1, asked.size());
+        says(1, "ack");
+        assertFalse(first.isDone());
+        says(1, "no");
+        assertEquals(false, first.getNow(null));
+
+        CompletableFuture<Boolean> second = events.askPage(this::reachablePage);
+        run();
+        says(1, "yes"); // an old question's answer
+        says(2, "maybe");
+        assertFalse(second.isDone());
+        says(2, "yes");
+        assertEquals(true, second.getNow(null));
+    }
+
+    @Test
+    void askingAgainWaitsForTheSameAnswer() {
+        CompletableFuture<Boolean> button = events.askPage(this::reachablePage);
+        CompletableFuture<Boolean> menu = events.askPage(this::reachablePage);
+        run();
+        assertEquals(1, asked.size());
+        says(1, "ack");
+        says(1, "front");
+        assertEquals("front", asked.getLast());
+        says(1, "yes");
+        assertEquals(true, button.getNow(null));
+        assertEquals(true, menu.getNow(null));
+    }
+
+    @Test
+    void anUntrustedPageIsNotHeard() {
+        CompletableFuture<Boolean> answer = events.askPage(this::reachablePage);
+        run();
+        events.pageAnswered("\u0001jolt-close:1:no", "https://evil.example/", () -> asked.add("front"));
+        events.pageAnswered("\u0001jolt-close:1:front", "https://evil.example/", () -> asked.add("front"));
+        run();
+        assertFalse(answer.isDone());
+        assertEquals(1, asked.size());
+    }
+
+    @Test
+    void withoutAPageToAskTheAnswerIsYes() {
+        CompletableFuture<Boolean> noBridge = events.askPage(script -> CompletableFuture.completedFuture("false"));
+        run();
+        assertEquals(true, noBridge.getNow(null));
+        CompletableFuture<Boolean> failed = events.askPage(script -> CompletableFuture.failedFuture(new RuntimeException("gone")));
+        run();
+        assertEquals(true, failed.getNow(null));
+        events.windowGone();
+        CompletableFuture<Boolean> destroyed = events.askPage(this::reachablePage);
+        run();
+        assertEquals(true, destroyed.getNow(null));
+        assertTrue(asked.isEmpty());
+    }
+
+    @Test
+    void aPageThatNeverRespondsCannotKeepTheWindow() throws Exception {
+        java.util.concurrent.BlockingQueue<Runnable> posted = new java.util.concurrent.LinkedBlockingQueue<>();
+        WindowEvents impatient = new WindowEvents(posted::add, guard, clock::get, 50);
+        CompletableFuture<Boolean> silent = impatient.askPage(script -> new CompletableFuture<>());
+        while (!silent.isDone()) {
+            Runnable next = posted.poll(5, java.util.concurrent.TimeUnit.SECONDS);
+            assertTrue(next != null, "nothing gave up on the page");
+            next.run();
+        }
+        assertEquals(true, silent.getNow(null));
+
+        CompletableFuture<Boolean> thinking = impatient.askPage(this::reachablePage);
+        posted.take().run();
+        impatient.pageAnswered("\u0001jolt-close:2:ack", PAGE, () -> { });
+        Thread.sleep(200);
+        for (Runnable next; (next = posted.poll()) != null; ) {
+            next.run();
+        }
+        assertFalse(thinking.isDone(), "a page that has the question may take its time");
+    }
+
+    @Test
+    void aPageReplacedOrCrashedWhileDecidingKeepsTheWindow() {
+        for (Runnable change : List.<Runnable>of(() -> events.loaded(PAGE, 200),
+                () -> events.crashed(CrashEvent.Reason.PROCESS_EXITED),
+                () -> events.failed(new LoadFailure(PAGE, LoadFailure.Reason.OTHER, 0, "")))) {
+            asked.clear();
+            CompletableFuture<Boolean> answer = events.askPage(this::reachablePage);
+            run();
+            long id = Long.parseLong(asked.getFirst().replaceAll("[^0-9]", ""));
+            change.run();
+            run();
+            assertFalse(answer.isDone(), "not yet taken by a handler, so left to its own checks");
+            says(id, "ack");
+            change.run();
+            run();
+            assertEquals(false, answer.getNow(null));
+        }
+        CompletableFuture<Boolean> hung = events.askPage(this::reachablePage);
+        run();
+        says(4, "ack");
+        events.crashed(CrashEvent.Reason.UNRESPONSIVE);
+        run();
+        assertFalse(hung.isDone(), "an unresponsive page may recover");
+        events.windowGone();
+        run();
+        assertEquals(true, hung.getNow(null));
+    }
 }

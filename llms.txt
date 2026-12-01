@@ -2,7 +2,7 @@
 
 > Jolt opens a native window on Windows and Linux whose contents are a web page, and lets that page talk to Java in the same process. It uses the web view the operating system already has (WebView2 on Windows, WebKitGTK 4.1 on Linux), so there is no bundled browser. It is built on Java 25's Foreign Function & Memory API: no JNI, no native code to compile. License: Apache 2.0. Status: early (0.x), APIs can still change.
 
-Current version: 0.5.1 (see CHANGELOG.md for what each version added; Maven Central is the source of truth for the latest).
+Current version: 0.5.2 (see CHANGELOG.md for what each version added; Maven Central is the source of truth for the latest).
 Group id: `io.github.b077as`. Java 25 or newer. macOS is not supported.
 
 Modules (all released with the same version):
@@ -19,6 +19,7 @@ Modules (all released with the same version):
 - Since 0.4.2: built-in RPC (`Rpc.create().on(...).attach(window)`, page `await jolt.call(method, params, {signal, timeout, onProgress})`, `rpc.emit` + `jolt.onEvent`, `RpcException` codes, `RpcCall` progress/cancellation). JSON through `JsonCodec`: `JsonCodec.basic()` (no dependency, records/collections) or `JsonCodec.of(gson::toJson, gson::fromJson)` for any library.
 - Since 0.5.0: RPC server streaming (a handler returns a `Flow.Publisher` or fills `call.stream()`; the page reads `for await (const x of jolt.stream(method, params, {signal}))`, with back pressure), interceptors (`rpc.before(...)`, `rpc.around(...)`), TypeScript declarations (`rpc.writeTypeScript(path)`: typed `window.jolt`, a type per record/enum), exception handlers by type (`rpc.onException(SQLException.class, (call, e) -> new RpcException(...))`, also `router.onException` for `Router`), and annotated controllers (`rpc.register(controller)` with `@JoltRpc`, an alternative to `on`, not the preferred way). `RpcOptions` and `Router.onError` changed (see CHANGELOG).
 - Since 0.5.1: load events (`WebWindow.onLoad`, `onLoadFailed`, `reload`), crash reports (`onCrash`, `setReloadOnCrash`), close requests (`onCloseRequest` returning a `CloseDecision`, `requestClose`), downloads (refused by default; `onDownload` returning a `DownloadDecision`), `Application.onSessionEnd`, and a default Content-Security-Policy for `loadResources` (no inline scripts, no eval, no other hosts) and `loadHtml` (inline scripts allowed, no other hosts), changed with `SecurityPolicy.withContentSecurityPolicy`. Also TypeScript null-marking: a `@NullMarked` (JSpecify) record, class, package or module makes only `@Nullable` components optional.
+- Since 0.5.2: asking the page before closing (`WebWindow.askPageToClose`, page `jolt.onCloseRequest(handler)`, used as `CloseDecision.when(window.askPageToClose())`), replaceable init scripts (`WebWindow.setInitScript(name, script)`), `Rpc.onPageReplaced`, single Content-Security-Policy directives (`SecurityPolicy.withCspSource` / `withoutCspSource`), `AppOptions.withRefuseInjectedCode(true)` (Windows, off by default: keeps DLLs other programs inject out of the Java process and WebView2's network service), and Spring Boot crash recovery (`jolt.window.recover-from-crashes`, on by default).
 
 Run with `--enable-native-access=ALL-UNNAMED` (or set `Enable-Native-Access: ALL-UNNAMED` in the jar manifest).
 

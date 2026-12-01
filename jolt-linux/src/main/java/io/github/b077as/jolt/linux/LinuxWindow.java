@@ -30,7 +30,9 @@ import io.github.b077as.jolt.internal.FrameProtocol;
 import io.github.b077as.jolt.internal.FrameScript;
 import io.github.b077as.jolt.internal.NativeDialogHost;
 import io.github.b077as.jolt.internal.NativeFileDragHost;
+import io.github.b077as.jolt.internal.PageCloseProtocol;
 import io.github.b077as.jolt.internal.PageFileDrag;
+import io.github.b077as.jolt.internal.PageGoneException;
 import io.github.b077as.jolt.internal.PageRpc;
 import io.github.b077as.jolt.internal.PageFileDrop;
 import io.github.b077as.jolt.internal.NativeResourceHost;
@@ -43,6 +45,7 @@ import java.lang.foreign.MemorySegment;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -84,6 +87,10 @@ final class LinuxWindow implements WebWindow, NativeResourceHost, NativeDialogHo
     private MemorySegment webView;
     private MemorySegment contentManager;
     private boolean destroyed;
+    /** The scripts of {@link #setInitScript}, by name, each holding a reference. */
+    private final Map<String, MemorySegment> namedScripts = new HashMap<>();
+    /** The page's process ended and no load has started since. */
+    private volatile boolean pageGone;
     private boolean progressShown;
     /** {@link #destroyNow} has started; the window goes as soon as an open dialog has returned. */
     private volatile boolean closing;
@@ -317,6 +324,7 @@ final class LinuxWindow implements WebWindow, NativeResourceHost, NativeDialogHo
 
     void onLoadChanged(int event) {
         if (!destroyed) {
+            pageGone = false;
             pageEvents.loadChanged(webView, event);
         }
     }
@@ -332,7 +340,8 @@ final class LinuxWindow implements WebWindow, NativeResourceHost, NativeDialogHo
             return;
         }
         boolean again = pageEvents.processTerminated(reason);
-        JoltException gone = new JoltException("the web page process ended");
+        pageGone = true;
+        PageGoneException gone = new PageGoneException();
         for (CompletableFuture<?> future : new ArrayList<>(inflight)) {
             future.completeExceptionally(gone);
         }
@@ -434,6 +443,31 @@ final class LinuxWindow implements WebWindow, NativeResourceHost, NativeDialogHo
     }
 
     @Override
+    public void setInitScript(String name, String script) {
+        java.util.Objects.requireNonNull(name, "name");
+        if (!Gtk.canRemoveUserScripts()) {
+            throw new UnsupportedOperationException("replacing an init script needs WebKitGTK 2.32 or newer");
+        }
+        app.dispatch(() -> {
+            if (destroyed) {
+                return;
+            }
+            MemorySegment old = namedScripts.remove(name);
+            if (old != null) {
+                Gtk.removeUserScript(contentManager, old);
+            }
+            if (script != null && !script.isBlank()) {
+                namedScripts.put(name, Gtk.addRemovableUserScript(contentManager, script));
+            }
+        });
+    }
+
+    @Override
+    public CompletableFuture<Boolean> askPageToClose() {
+        return events.askPage(this::eval);
+    }
+
+    @Override
     public void onMessage(Consumer<String> listener) {
         messageListeners.add(listener);
     }
@@ -441,7 +475,9 @@ final class LinuxWindow implements WebWindow, NativeResourceHost, NativeDialogHo
     @Override
     public void postMessage(String message) {
         eval(BridgeScript.dispatch(message)).exceptionally(t -> {
-            if (!(t instanceof WindowClosedException)) { // closing with a message in flight is expected, not a problem
+            if (t instanceof PageGoneException || pageGone) { // the crash is reported once, not once per message it takes along
+                LOG.log(System.Logger.Level.DEBUG, "postMessage failed: " + t.getMessage());
+            } else if (!(t instanceof WindowClosedException)) { // closing with a message in flight is expected, not a problem
                 LOG.log(System.Logger.Level.WARNING, "postMessage failed: " + t.getMessage());
             }
             return null;
@@ -1095,6 +1131,10 @@ final class LinuxWindow implements WebWindow, NativeResourceHost, NativeDialogHo
             PageRpc.deliver(this, text, source);
             return; // never reaches the application's message listeners
         }
+        if (PageCloseProtocol.isCloseMessage(text)) {
+            events.pageAnswered(text, source, this::focus);
+            return;
+        }
         for (Consumer<String> listener : messageListeners) {
             try {
                 listener.accept(text);
@@ -1168,6 +1208,9 @@ final class LinuxWindow implements WebWindow, NativeResourceHost, NativeDialogHo
             return;
         }
         destroyed = true;
+        events.windowGone();
+        namedScripts.values().forEach(Gtk::unrefUserScript);
+        namedScripts.clear();
         pageEvents.windowClosing();
         finishDragOut(false); // a drag out that never got to end
         if (progressShown) {

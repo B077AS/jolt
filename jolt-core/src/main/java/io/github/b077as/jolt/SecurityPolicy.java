@@ -1,5 +1,7 @@
 package io.github.b077as.jolt;
 
+import io.github.b077as.jolt.internal.Csp;
+
 import java.net.URI;
 import java.util.Collections;
 import java.util.LinkedHashSet;
@@ -54,9 +56,12 @@ public record SecurityPolicy(Set<String> trustedOrigins, boolean lockNavigation,
     public static final String APP_ORIGIN = "https://jolt.localhost";
 
     /**
-     * Everything but the script rule. {@code ws://127.0.0.1:*} is for {@link BinaryChannel}. The CSP standard lets a
-     * {@code ws:} source match {@code http:} too, and WebKitGTK does, so on Linux a page may also send HTTP requests to
-     * 127.0.0.1; remove the source if the application opens no channels (and does not use {@code jolt.saveAs}).
+     * Everything but the script rule. {@code ws://127.0.0.1:*} is for {@link BinaryChannel}, which several features are
+     * built on: {@link WebWindow#openChannel}, pop-out windows ({@link WebWindow#enableOpenWindow}, so also
+     * {@code jolt.broadcast}), {@code jolt.saveAs} ({@link WebWindow#enableSaveAs}) and {@code jolt.notify}
+     * ({@link WebWindow#enableNotifications}). The CSP standard lets a {@code ws:} source match {@code http:} too, and
+     * WebKitGTK does, so on Linux a page may also send HTTP requests to 127.0.0.1. An application that uses none of those
+     * features can take the source out: {@code withoutCspSource("connect-src", "ws://127.0.0.1:*")}.
      */
     private static final String COMMON_CSP = "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; "
             + "font-src 'self' data:; media-src 'self' data: blob:; connect-src 'self' data: blob: ws://127.0.0.1:*; "
@@ -192,6 +197,38 @@ public record SecurityPolicy(Set<String> trustedOrigins, boolean lockNavigation,
     public SecurityPolicy withHtmlContentSecurityPolicy(String policy) {
         return new SecurityPolicy(trustedOrigins, lockNavigation, blockNewWindows, denyPermissions, grantedPermissions,
                 restrictMessages, bridgeInSubframes, blockDownloads, appContentSecurityPolicy, policy);
+    }
+
+    /**
+     * Also allows {@code sources} in one directive of both Content-Security-Policies, leaving the rest as it is. For
+     * example, to show images from any HTTPS server:
+     *
+     * <pre>{@code policy.withCspSource("img-src", "https:") }</pre>
+     *
+     * <p>A directive the policy does not name starts from the one it falls back to ({@code img-src} from
+     * {@code default-src}). {@code 'none'} is dropped when something is added. Nothing changes in a policy that is turned
+     * off ({@code null}) or does not restrict that directive at all, since the sources are allowed there already.
+     *
+     * @throws IllegalArgumentException if {@code directive} is not a directive name, no source is given, or a source is
+     *                                  not a single word without {@code ;} or {@code ,}
+     */
+    public SecurityPolicy withCspSource(String directive, String... sources) {
+        return new SecurityPolicy(trustedOrigins, lockNavigation, blockNewWindows, denyPermissions, grantedPermissions,
+                restrictMessages, bridgeInSubframes, blockDownloads, Csp.with(appContentSecurityPolicy, directive, sources),
+                Csp.with(htmlContentSecurityPolicy, directive, sources));
+    }
+
+    /**
+     * Takes {@code sources} out of one directive of both Content-Security-Policies, leaving the rest as it is. A source is
+     * removed when it is written exactly like that. A directive the policy does not name starts from the one it falls back
+     * to; one that would be left empty becomes {@code 'none'}.
+     *
+     * @throws IllegalArgumentException as for {@link #withCspSource}
+     */
+    public SecurityPolicy withoutCspSource(String directive, String... sources) {
+        return new SecurityPolicy(trustedOrigins, lockNavigation, blockNewWindows, denyPermissions, grantedPermissions,
+                restrictMessages, bridgeInSubframes, blockDownloads, Csp.without(appContentSecurityPolicy, directive, sources),
+                Csp.without(htmlContentSecurityPolicy, directive, sources));
     }
 
     /** Whether the page at {@code url} comes from the window's own content or a listed origin. */

@@ -141,6 +141,9 @@ final class Gtk {
     private static final MethodHandle USER_SCRIPT_NEW = h(WEBKIT, "webkit_user_script_new",
             FunctionDescriptor.of(ADDRESS, ADDRESS, JAVA_INT, JAVA_INT, ADDRESS, ADDRESS));
     private static final MethodHandle USER_SCRIPT_UNREF = h(WEBKIT, "webkit_user_script_unref", FunctionDescriptor.ofVoid(ADDRESS));
+    /** WebKitGTK 2.32 or newer; null before that, so an older system loses only the replacing of init scripts. */
+    private static final MethodHandle USER_CONTENT_MANAGER_REMOVE_SCRIPT = WEBKIT.find("webkit_user_content_manager_remove_script")
+            .isPresent() ? h(WEBKIT, "webkit_user_content_manager_remove_script", FunctionDescriptor.ofVoid(ADDRESS, ADDRESS)) : null;
     /** {@code JSCValue* webkit_javascript_result_get_js_value(WebKitJavascriptResult*)}, transfer none. */
     private static final MethodHandle JAVASCRIPT_RESULT_GET_JS_VALUE = h(WEBKIT, "webkit_javascript_result_get_js_value",
             FunctionDescriptor.of(ADDRESS, ADDRESS));
@@ -516,6 +519,30 @@ final class Gtk {
             call(USER_CONTENT_MANAGER_ADD_SCRIPT, manager, script);
             call(USER_SCRIPT_UNREF, script);
         }
+    }
+
+    static boolean canRemoveUserScripts() {
+        return USER_CONTENT_MANAGER_REMOVE_SCRIPT != null;
+    }
+
+    /** Like {@link #addUserScript(MemorySegment, String)}, keeping a reference to give to {@link #removeUserScript}. */
+    static MemorySegment addRemovableUserScript(MemorySegment manager, String source) {
+        try (Arena arena = Arena.ofConfined()) {
+            MemorySegment script = (MemorySegment) call(USER_SCRIPT_NEW, utf8(arena, source), USER_CONTENT_INJECT_ALL_FRAMES,
+                    USER_SCRIPT_INJECT_AT_DOCUMENT_START, MemorySegment.NULL, MemorySegment.NULL);
+            call(USER_CONTENT_MANAGER_ADD_SCRIPT, manager, script);
+            return script;
+        }
+    }
+
+    /** Takes the script out of the manager and gives up the reference. */
+    static void removeUserScript(MemorySegment manager, MemorySegment script) {
+        call(USER_CONTENT_MANAGER_REMOVE_SCRIPT, manager, script);
+        call(USER_SCRIPT_UNREF, script);
+    }
+
+    static void unrefUserScript(MemorySegment script) {
+        call(USER_SCRIPT_UNREF, script);
     }
 
     static MemorySegment newWebView(MemorySegment context, MemorySegment userContentManager) {

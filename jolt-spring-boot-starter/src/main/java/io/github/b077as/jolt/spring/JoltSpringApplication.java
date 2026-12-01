@@ -18,6 +18,7 @@ import org.springframework.context.event.ContextClosedEvent;
 import org.springframework.context.support.GenericApplicationContext;
 import org.springframework.core.env.ConfigurableEnvironment;
 
+import java.time.Duration;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Objects;
@@ -58,7 +59,12 @@ import java.util.function.UnaryOperator;
  * and from {@link #window(UnaryOperator)}.
  *
  * <p><b>Shutting down.</b> Closing the last window closes the Spring context, and closing the context (for example
- * {@code SpringApplication.exit}) closes the window. {@code run} returns after both.
+ * {@code SpringApplication.exit}) closes the window. {@code run} returns after both. When the user signs out or shuts the
+ * computer down, the context is closed right then, so its beans are destroyed as usual.
+ *
+ * <p><b>Page trouble.</b> A page whose process crashes is loaded again, and if the whole web view is lost the application
+ * ends instead of staying blank ({@code jolt.window.recover-from-crashes=false} leaves both to the application). A first
+ * page that cannot be loaded is reported in the window.
  *
  * <p>If Spring fails to start, the window shows what went wrong instead of disappearing, and {@code run} throws once it is
  * closed.
@@ -66,6 +72,8 @@ import java.util.function.UnaryOperator;
 public final class JoltSpringApplication {
 
     private static final Log LOG = LogFactory.getLog(JoltSpringApplication.class);
+    /** The system may end the process soon after announcing the end of a session. */
+    private static final Duration SESSION_END_WAIT = Duration.ofSeconds(4);
 
     private final Class<?>[] sources;
     private UnaryOperator<WindowOptions> windowOptions = UnaryOperator.identity();
@@ -187,6 +195,8 @@ public final class JoltSpringApplication {
             throw e;
         }
         runtime.application.complete(app);
+        // A Windows sign-out or shutdown ends the process without running the JVM's shutdown hooks, Spring's included.
+        app.onSessionEnd(reason -> closeOnSessionEnd(ready, SESSION_END_WAIT));
         Desktop desktop = new Desktop(app, runtime, properties);
         try {
             app.run(() -> {
@@ -201,6 +211,7 @@ public final class JoltSpringApplication {
                 }
                 runtime.window.complete(window);
                 try {
+                    desktop.watch(window); // before onWindow, which may decide otherwise
                     onWindow.accept(window);
                 } catch (RuntimeException e) {
                     LOG.error("The onWindow listener failed", e);
@@ -268,6 +279,25 @@ public final class JoltSpringApplication {
         if (address != null && !address.equals("127.0.0.1") && !address.equals("localhost") && !address.equals("::1")) {
             LOG.warn("server.address is " + address + ": other machines can reach the server. Jolt's guard still refuses every request "
                     + "that does not come from the window, but 127.0.0.1 (the default) keeps them from connecting at all.");
+        }
+    }
+
+    /**
+     * Closes a started context while the system is still letting the process run. It is done on another thread, so that a
+     * bean which waits for the UI thread while being destroyed costs the wait and not the whole session end.
+     */
+    static void closeOnSessionEnd(CompletableFuture<ConfigurableApplicationContext> ready, Duration wait) {
+        ConfigurableApplicationContext context = ready.isCompletedExceptionally() ? null : ready.getNow(null);
+        if (context == null || !context.isActive()) {
+            return;
+        }
+        Thread closer = Thread.ofPlatform().name("jolt-session-end").start(context::close);
+        try {
+            if (!closer.join(wait)) {
+                LOG.warn("The Spring context did not close within " + wait.toSeconds() + " s of the session ending");
+            }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
         }
     }
 

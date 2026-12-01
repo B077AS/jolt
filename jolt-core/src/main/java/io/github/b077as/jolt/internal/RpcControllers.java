@@ -118,12 +118,18 @@ public final class RpcControllers {
 
     /** The type the page's parameters are read as: the one parameter that is not an {@code RpcCall} or the window, or {@code void.class} for none. */
     public static Type paramsType(Method declared) {
+        Parameter parameter = paramsParameter(declared);
+        return parameter == null ? void.class : parameter.getParameterizedType();
+    }
+
+    /** The parameter that receives what the page sends, or {@code null} if the method takes none. */
+    static Parameter paramsParameter(Method declared) {
         for (Parameter parameter : declared.getParameters()) {
             if (parameter.getType() != RpcCall.class && parameter.getType() != WebWindow.class) {
-                return parameter.getParameterizedType();
+                return parameter;
             }
         }
-        return void.class;
+        return null;
     }
 
     /** What the method returns, as declared (generics included). */
@@ -155,7 +161,7 @@ public final class RpcControllers {
         }
         int index = paramsIndex;
         Type type = paramsType;
-        return call -> {
+        return new Declared(declared, call -> {
             Object[] arguments = new Object[parameters.length];
             for (int i = 0; i < parameters.length; i++) {
                 Class<?> parameter = parameters[i].getType();
@@ -175,7 +181,16 @@ public final class RpcControllers {
                 }
                 throw e;
             }
-        };
+        });
+    }
+
+    /** A handler that calls a Java method, which the TypeScript declarations read the nullness of. */
+    public record Declared(Method method, RpcHandler handler) implements RpcHandler {
+
+        @Override
+        public Object handle(RpcCall call) throws Exception {
+            return handler.handle(call);
+        }
     }
 
     // ---------------------------------------------------------------- one exception handler method

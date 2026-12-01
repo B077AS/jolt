@@ -99,6 +99,16 @@ public class JoltProperties {
         private boolean devTools;
         private Show show = Show.ON_LOAD;
         private java.time.Duration showAfter = java.time.Duration.ofSeconds(10);
+        private boolean recoverFromCrashes = true;
+
+        /** Load a page again whose process crashed, and end the application if the whole web view is lost. */
+        public boolean isRecoverFromCrashes() {
+            return recoverFromCrashes;
+        }
+
+        public void setRecoverFromCrashes(boolean recoverFromCrashes) {
+            this.recoverFromCrashes = recoverFromCrashes;
+        }
 
         public String getTitle() {
             return title;
