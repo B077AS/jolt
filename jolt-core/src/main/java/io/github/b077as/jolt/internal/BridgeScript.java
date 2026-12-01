@@ -26,10 +26,12 @@ public final class BridgeScript {
                   if (window.jolt%s) return;
                   const listeners = new Set();
                   const send = (m) => { %s; };
+                %s
                   Object.defineProperty(window, 'jolt', {
                     value: Object.freeze({
                       postMessage: (m) => send(String(m)),
                       onMessage: (cb) => { listeners.add(cb); return () => listeners.delete(cb); },
+                      onCloseRequest,
                       saveAs: (data, options) => {
                         const f = window.__joltSaveAs;
                         return f ? f(data, options) : Promise.reject(new Error("saveAs is not enabled: call enableSaveAs() on the Java window"));
@@ -103,7 +105,7 @@ public final class BridgeScript {
                     }),
                   });
                 })();
-                """.formatted(subframes ? "" : " || window.top !== window", nativeSend);
+                """.formatted(subframes ? "" : " || window.top !== window", nativeSend, PageCloseProtocol.SCRIPT.indent(2).stripTrailing());
     }
 
     /** Script that delivers {@code message} to the page's {@code onMessage} listeners. */

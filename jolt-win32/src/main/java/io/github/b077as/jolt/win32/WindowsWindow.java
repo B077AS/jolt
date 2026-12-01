@@ -29,7 +29,9 @@ import io.github.b077as.jolt.internal.Icons;
 import io.github.b077as.jolt.internal.NativeDialogHost;
 import io.github.b077as.jolt.internal.NativeFileDragHost;
 import io.github.b077as.jolt.internal.NativeResourceHost;
+import io.github.b077as.jolt.internal.PageCloseProtocol;
 import io.github.b077as.jolt.internal.PageFileDrag;
+import io.github.b077as.jolt.internal.PageGoneException;
 import io.github.b077as.jolt.internal.PageRpc;
 import io.github.b077as.jolt.internal.PageFileDrop;
 import io.github.b077as.jolt.internal.ResourceService;
@@ -113,6 +115,22 @@ final class WindowsWindow implements WebWindow, NativeResourceHost, NativeDialog
     private MemorySegment bigIcon = MemorySegment.NULL;
     private MemorySegment smallIcon = MemorySegment.NULL;
     private boolean webViewReady;
+    /** The scripts of {@link #setInitScript}, by name. UI thread. */
+    private final Map<String, NamedScript> namedScripts = new HashMap<>();
+    /** The page's process ended and no document has loaded since. */
+    private volatile boolean pageGone;
+
+    /** Replaced scripts still registered because their ids are not known yet, and the loads waiting for them. UI thread. */
+    private int staleScripts;
+    private final List<Runnable> heldLoads = new ArrayList<>();
+
+    /** One registration of a named init script; WebView2 tells its id only after a while. */
+    private static final class NamedScript {
+        private String id;
+        private boolean registered;
+        private boolean replaced;
+    }
+
     /** Whether every download of this web view comes to {@link #pageEvents}. UI thread. */
     private boolean downloadEventAdded;
     private boolean destroyed;
@@ -260,6 +278,55 @@ public CompletableFuture<String> eval(String script) {
     }
 
     @Override
+    public void setInitScript(String name, String script) {
+        java.util.Objects.requireNonNull(name, "name");
+        whenReady(() -> {
+            NamedScript old = namedScripts.remove(name);
+            if (script != null && !script.isBlank()) {
+                NamedScript added = new NamedScript();
+                namedScripts.put(name, added);
+                addScriptOnDocumentCreated(script, id -> {
+                    added.id = id;
+                    added.registered = true;
+                    if (added.replaced) { // set again before WebView2 had said what this one is called
+                        if (id != null) {
+                            removeScript(id);
+                        }
+                        staleScriptSettled();
+                    }
+                });
+            }
+            if (old != null) {
+                old.replaced = true;
+                if (!old.registered) {
+                    staleScripts++;
+                } else if (old.id != null) {
+                    removeScript(old.id);
+                }
+            }
+        });
+    }
+
+    /** UI thread, web view ready. */
+    private void removeScript(String id) {
+        if (destroyed) {
+            return;
+        }
+        try (Arena arena = Arena.ofConfined()) {
+            int hr = Com.call(webView, WebView2Abi.ICoreWebView2.REMOVE_SCRIPT_TO_EXECUTE_ON_DOCUMENT_CREATED, Com.HR_PTR,
+                    Native.allocWide(arena, id));
+            if (hr < 0) {
+                LOG.log(System.Logger.Level.ERROR, "RemoveScriptToExecuteOnDocumentCreated failed: " + Com.hex(hr));
+            }
+        }
+    }
+
+    @Override
+    public CompletableFuture<Boolean> askPageToClose() {
+        return events.askPage(this::eval);
+    }
+
+    @Override
     public void onMessage(Consumer<String> listener) {
         messageListeners.add(listener);
     }
@@ -267,7 +334,9 @@ public CompletableFuture<String> eval(String script) {
     @Override
     public void postMessage(String message) {
         eval(BridgeScript.dispatch(message)).exceptionally(t -> {
-            if (!(t instanceof WindowClosedException)) { // closing with a message in flight is expected, not a problem
+            if (t instanceof PageGoneException || pageGone) { // the crash is reported once, not once per message it takes along
+                LOG.log(System.Logger.Level.DEBUG, "postMessage failed: " + t.getMessage());
+            } else if (!(t instanceof WindowClosedException)) { // closing with a message in flight is expected, not a problem
                 LOG.log(System.Logger.Level.WARNING, "postMessage failed: " + t.getMessage());
             }
             return null;
@@ -1211,10 +1280,11 @@ public CompletableFuture<String> eval(String script) {
                 htmlAlias = virtualPath(source);
             }
         }
-        Com.callChecked("Reload", webView, WebView2Abi.ICoreWebView2.RELOAD, Com.HR_VOID);
+        onceScriptsSettled(() -> Com.callChecked("Reload", webView, WebView2Abi.ICoreWebView2.RELOAD, Com.HR_VOID));
     }
 
     private void onNavigationCompleted(MemorySegment sender, MemorySegment args) {
+        pageGone = false;
         pageEvents.navigationCompleted(args);
     }
 
@@ -1227,7 +1297,8 @@ public CompletableFuture<String> eval(String script) {
         if (after == WindowsPageEvents.AfterCrash.NOTHING) {
             return;
         }
-        JoltException gone = new JoltException("the web page process ended");
+        pageGone = true;
+        PageGoneException gone = new PageGoneException();
         for (CompletableFuture<?> future : new ArrayList<>(inflight)) {
             future.completeExceptionally(gone);
         }
@@ -2090,6 +2161,10 @@ public CompletableFuture<String> eval(String script) {
             PageRpc.deliver(this, text, source);
             return; // never reaches the application's message listeners
         }
+        if (PageCloseProtocol.isCloseMessage(text)) {
+            events.pageAnswered(text, source, this::focus);
+            return;
+        }
         for (Consumer<String> listener : messageListeners) {
             try {
                 listener.accept(text);
@@ -2204,16 +2279,47 @@ public CompletableFuture<String> eval(String script) {
     }
 
     private void navigate(int slot, String text) {
-        try (Arena arena = Arena.ofConfined()) {
-            Com.callChecked("navigate", webView, slot, Com.HR_PTR, Native.allocWide(arena, text));
+        onceScriptsSettled(() -> {
+            try (Arena arena = Arena.ofConfined()) {
+                Com.callChecked("navigate", webView, slot, Com.HR_PTR, Native.allocWide(arena, text));
+            }
+        });
+    }
+
+    /**
+     * Runs {@code load} now, or, while a replaced init script cannot be removed yet because WebView2 has not said what it
+     * is called, once it is gone: the document that loads must not run it. UI thread.
+     */
+    private void onceScriptsSettled(Runnable load) {
+        if (staleScripts == 0) {
+            load.run();
+        } else {
+            heldLoads.add(load);
+        }
+    }
+
+    /** One replaced script is out of the way. UI thread. */
+    private void staleScriptSettled() {
+        if (--staleScripts > 0) {
+            return;
+        }
+        List<Runnable> held = new ArrayList<>(heldLoads);
+        heldLoads.clear();
+        if (!destroyed) {
+            held.forEach(Runnable::run);
         }
     }
 
     private void addScriptOnDocumentCreated(String script) {
-        addScriptOnDocumentCreated(script, () -> {});
+        addScriptOnDocumentCreated(script, id -> {});
     }
 
     private void addScriptOnDocumentCreated(String script, Runnable onRegistered) {
+        addScriptOnDocumentCreated(script, id -> onRegistered.run());
+    }
+
+    /** @param onRegistered gets WebView2's id of the script, or null if it could not be registered */
+    private void addScriptOnDocumentCreated(String script, Consumer<String> onRegistered) {
         ComHandler[] handler = new ComHandler[1];
         handler[0] = ComHandler.hrPtr(WebView2Abi.ICoreWebView2AddScriptToExecuteOnDocumentCreatedCompletedHandler.IID,
                 (hr, id) -> {
@@ -2221,7 +2327,7 @@ public CompletableFuture<String> eval(String script) {
                         if (hr < 0) {
                             LOG.log(System.Logger.Level.ERROR, "AddScriptToExecuteOnDocumentCreated failed: " + Com.hex(hr));
                         }
-                        onRegistered.run();
+                        onRegistered.accept(hr < 0 ? null : Native.readWide(id));
                     } finally {
                         handler[0].release();
                     }
@@ -2273,6 +2379,7 @@ public CompletableFuture<String> eval(String script) {
             return;
         }
         destroyed = true;
+        events.windowGone();
         WindowClosedException closed = new WindowClosedException();
         for (CompletableFuture<?> future : new ArrayList<>(inflight)) {
             future.completeExceptionally(closed);

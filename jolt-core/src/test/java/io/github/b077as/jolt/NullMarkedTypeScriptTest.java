@@ -6,8 +6,15 @@ import io.github.b077as.jolt.nullmarked.NullUnmarked;
 import io.github.b077as.jolt.nullmarked.Nullable;
 import org.junit.jupiter.api.Test;
 
+import java.lang.annotation.ElementType;
+import java.lang.annotation.Retention;
+import java.lang.annotation.RetentionPolicy;
+import java.lang.annotation.Target;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.CompletionStage;
+import java.util.concurrent.Flow;
 
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -90,5 +97,93 @@ class NullMarkedTypeScriptTest {
     @Test
     void aMarkedPackageMarksItsRecords() {
         assertTrue(ts().contains("export interface FromMarkedPackage {\n  name: string;\n  nick?: string | null;\n  age: number;\n}\n"), ts());
+    }
+
+    /** Like JSpecify's, which can only sit on a type. The stand-in used elsewhere may sit on a component too. */
+    static class TypeOnly {
+        @Retention(RetentionPolicy.RUNTIME)
+        @Target(ElementType.TYPE_USE)
+        @interface Nullable {}
+    }
+
+    @NullMarked
+    record Inner(List<@Nullable String> tags, Map<String, @Nullable Integer> scores, @Nullable List<@Nullable String> both,
+                 String @TypeOnly.Nullable [] maybeArray, @TypeOnly.Nullable String[] holes, List<List<@Nullable String>> deep) {}
+
+    record Page<T>(List<T> items) {}
+
+    @JoltRpc("inner")
+    static class Signatures {
+        @JoltRpc
+        Inner record() {
+            return null;
+        }
+
+        @JoltRpc
+        @Nullable String maybe() {
+            return null;
+        }
+
+        @JoltRpc
+        List<@Nullable Unmarked> some() {
+            return null;
+        }
+
+        @JoltRpc
+        CompletionStage<@Nullable Unmarked> later() {
+            return null;
+        }
+
+        @JoltRpc
+        Page<@Nullable String> page() {
+            return null;
+        }
+
+        @JoltRpc
+        Flow.Publisher<@Nullable String> stream() {
+            return null;
+        }
+
+        @JoltRpc
+        void save(@Nullable Unmarked value) {
+        }
+
+        @JoltRpc
+        void saveAll(List<@Nullable String> values) {
+        }
+
+        @JoltRpc
+        List<String> plain(Unmarked value) {
+            return null;
+        }
+    }
+
+    @Test
+    void nullableIsFollowedInsideTypes() {
+        String ts = Rpc.create().register(new Signatures()).typeScript();
+        assertTrue(ts.contains("export interface Inner {\n"
+                + "  tags: (string | null)[];\n"
+                + "  scores: Record<string, number | null>;\n"
+                + "  both?: (string | null)[] | null;\n"
+                + "  maybeArray?: string[] | null;\n"
+                + "  holes: (string | null)[];\n"
+                + "  deep: (string | null)[][];\n"
+                + "}\n"), ts);
+    }
+
+    @Test
+    void nullableIsFollowedOnWhatAMethodTakesAndReturns() {
+        String ts = Rpc.create().register(new Signatures()).typeScript();
+        for (String line : List.of(
+                "\"inner.maybe\": { params: void; result: string | null };",
+                "\"inner.some\": { params: void; result: (Unmarked | null)[] };",
+                "\"inner.later\": { params: void; result: Unmarked | null };",
+                "\"inner.page\": { params: void; result: Page<string | null> };",
+                "\"inner.stream\": { params: void; item: string | null };",
+                "\"inner.save\": { params: Unmarked | null; result: void };",
+                "\"inner.saveAll\": { params: (string | null)[]; result: void };",
+                "\"inner.plain\": { params: Unmarked; result: string[] };")) {
+            assertTrue(ts.contains(line), line + " in " + ts);
+        }
     }
 }

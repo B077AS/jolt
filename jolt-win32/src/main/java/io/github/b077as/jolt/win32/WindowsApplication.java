@@ -100,6 +100,9 @@ final class WindowsApplication implements Application {
         boolean comInitialized = false;
         Throwable startFailure = null;
         try {
+            if (options.refuseInjectedCode()) {
+                InjectedCode.refuseInThisProcess(); // before this thread makes a window, which is when hooks load their DLL
+            }
             Win32.setPerMonitorDpiAwareness(); // fails harmlessly if the process already chose a mode
             // OleInitialize rather than CoInitializeEx: it also makes the web view's drag and drop (and our own drag out) work
             int hr = Win32.oleInitialize();
@@ -364,7 +367,10 @@ final class WindowsApplication implements Application {
                         }
                         handler[0].release();
                     }, this::deferFree);
-            int hr = WebView2Loader.get().createEnvironment(userData, handler[0].object);
+            WebView2Loader loader = WebView2Loader.get();
+            int hr = options.refuseInjectedCode()
+                    ? InjectedCode.withSandboxArgument(() -> loader.createEnvironment(userData, handler[0].object))
+                    : loader.createEnvironment(userData, handler[0].object);
             if (hr < 0) {
                 handler[0].release();
                 result.completeExceptionally(new JoltException(
