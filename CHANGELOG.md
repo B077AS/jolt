@@ -25,9 +25,9 @@ The latest version is the one on [Maven Central](https://central.sonatype.com/ar
   - **Linux**: WebKitGTK in a `GtkOffscreenWindow` on JavaFX's own GTK thread; the pointer and keys are handed over as GDK events,
     drop-down lists become JavaFX menus, the cursor and tooltips come from a small script in the page. Tested on Linux in Docker (X11,
     software rendering).
-  - Tested (`JoltViewTest`, 13 tests in a real window on both systems, with made-up JavaFX events so that the pointer is never moved):
+  - Tested (`JoltViewTest`, 14 tests in a real window on both systems, with made-up JavaFX events so that the pointer is never moved):
     pixels, JavaFX nodes drawn over the page (checked in a scene snapshot, which a native window could not appear in), clip and opacity,
-    clicks and cursors, resizing, a context menu provider, `Rpc` with a `Router` over the app's own origin, the security policy,
+    clicks and cursors, a text selection dragged out of the view and back (the page is not told the pointer left while a button is held), resizing, a context menu provider, `Rpc` with a `Router` over the app's own origin, the security policy,
     transparency, a hidden view that keeps its last pixels, disposing, and typed text on Linux.
 - **The platform SPI** (`io.github.b077as.jolt.spi`) has `Platform.supportsEmbedding`, `createEmbeddedView` and `findNativeWindow`, with
   `EmbeddedView` (what a backend gives a toolkit: layout, frames, input) and `EmbeddingHost` (what the toolkit gives the backend).
