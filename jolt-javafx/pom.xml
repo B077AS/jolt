@@ -1,0 +1,115 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
+  <modelVersion>4.0.0</modelVersion>
+  <parent>
+    <groupId>io.github.b077as</groupId>
+    <artifactId>jolt-parent</artifactId>
+    <version>0.1.0-SNAPSHOT</version>
+  </parent>
+
+  <artifactId>jolt-javafx</artifactId>
+  <name>Jolt JavaFX</name>
+  <description>A Jolt web view as a JavaFX node: HTML pages inside a JavaFX scene, drawn off-screen so that JavaFX controls, menus and modals can sit over them.</description>
+
+  <properties>
+    <!-- Compiled against JavaFX 27 (Node.requestFocusTraversal needs 24 or later); the application brings its own JavaFX. -->
+    <javafx.version>27.0.1</javafx.version>
+  </properties>
+
+  <dependencies>
+    <dependency>
+      <groupId>io.github.b077as</groupId>
+      <artifactId>jolt-core</artifactId>
+    </dependency>
+    <!-- Both backends, so that one dependency is enough; only the one that fits the system starts. -->
+    <dependency>
+      <groupId>io.github.b077as</groupId>
+      <artifactId>jolt-win32</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>io.github.b077as</groupId>
+      <artifactId>jolt-linux</artifactId>
+    </dependency>
+
+    <dependency>
+      <groupId>io.github.b077as</groupId>
+      <artifactId>jolt-core</artifactId>
+      <type>test-jar</type>
+      <scope>test</scope>
+    </dependency>
+    <dependency>
+      <groupId>org.junit.jupiter</groupId>
+      <artifactId>junit-jupiter</artifactId>
+      <scope>test</scope>
+    </dependency>
+  </dependencies>
+
+  <profiles>
+    <!-- JavaFX of the system this is built on. The jars without a classifier are empty, so the compile classpath needs the ones for the system (an application brings its own, for the systems it runs on). -->
+    <profile>
+      <id>javafx-natives-windows</id>
+      <activation>
+        <os>
+          <family>windows</family>
+        </os>
+      </activation>
+      <dependencies>
+        <dependency>
+          <groupId>org.openjfx</groupId>
+          <artifactId>javafx-graphics</artifactId>
+          <version>${javafx.version}</version>
+          <classifier>win</classifier>
+          <scope>provided</scope>
+        </dependency>
+        <dependency>
+          <groupId>org.openjfx</groupId>
+          <artifactId>javafx-base</artifactId>
+          <version>${javafx.version}</version>
+          <classifier>win</classifier>
+          <scope>provided</scope>
+        </dependency>
+        <dependency>
+          <groupId>org.openjfx</groupId>
+          <artifactId>javafx-controls</artifactId>
+          <version>${javafx.version}</version>
+          <classifier>win</classifier>
+          <scope>provided</scope>
+        </dependency>
+      </dependencies>
+    </profile>
+    <profile>
+      <id>javafx-natives-linux</id>
+      <activation>
+        <os>
+          <family>unix</family>
+          <name>Linux</name>
+        </os>
+      </activation>
+      <dependencies>
+        <dependency>
+          <groupId>org.openjfx</groupId>
+          <artifactId>javafx-graphics</artifactId>
+          <version>${javafx.version}</version>
+          <classifier>linux</classifier>
+          <scope>provided</scope>
+        </dependency>
+        <dependency>
+          <groupId>org.openjfx</groupId>
+          <artifactId>javafx-base</artifactId>
+          <version>${javafx.version}</version>
+          <classifier>linux</classifier>
+          <scope>provided</scope>
+        </dependency>
+        <dependency>
+          <groupId>org.openjfx</groupId>
+          <artifactId>javafx-controls</artifactId>
+          <version>${javafx.version}</version>
+          <classifier>linux</classifier>
+          <scope>provided</scope>
+        </dependency>
+      </dependencies>
+    </profile>
+  </profiles>
+</project>

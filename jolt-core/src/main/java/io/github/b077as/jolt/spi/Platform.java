@@ -24,4 +24,28 @@ public interface Platform {
     }
 
     Application createApplication(AppOptions options);
+
+    /** Whether this backend can show a web view inside another toolkit's window, see {@link #createEmbeddedView}. */
+    default boolean supportsEmbedding() {
+        return false;
+    }
+
+    /**
+     * Creates a web view that draws into pixels instead of a window (see {@link EmbeddedView}), for a toolkit such as JavaFX that
+     * owns the UI thread and the event loop. Call it on that UI thread.
+     *
+     * @throws UnsupportedOperationException if {@link #supportsEmbedding()} is false
+     */
+    default EmbeddedView createEmbeddedView(AppOptions app, io.github.b077as.jolt.WindowOptions options, EmbeddingHost host) {
+        throw new UnsupportedOperationException(name() + " cannot show a web view inside another toolkit");
+    }
+
+    /**
+     * Finds the native window of this process whose client area is exactly the given rectangle (physical pixels, screen coordinates, with
+     * a tolerance of a pixel or two), for a toolkit that has no public way to tell. Returns 0 if there is none, or when the platform does
+     * not need a window handle to embed a view.
+     */
+    default long findNativeWindow(int clientX, int clientY, int clientWidth, int clientHeight) {
+        return 0;
+    }
 }
