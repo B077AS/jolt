@@ -2,6 +2,9 @@ package io.github.b077as.jolt.linux;
 
 import io.github.b077as.jolt.AppOptions;
 import io.github.b077as.jolt.Application;
+import io.github.b077as.jolt.WindowOptions;
+import io.github.b077as.jolt.spi.EmbeddedView;
+import io.github.b077as.jolt.spi.EmbeddingHost;
 import io.github.b077as.jolt.spi.Platform;
 
 import java.util.Locale;
@@ -16,6 +19,8 @@ public final class LinuxPlatform implements Platform {
             "install libgtk-3-0 and libwebkit2gtk-4.1-0 (Debian/Ubuntu), webkit2gtk4.1 (Fedora) or webkit2gtk-4.1 (Arch)";
 
     private volatile String reason = "not checked";
+    /** The application that the views drawn into another toolkit share: one web context, one set of data. */
+    private LinuxApplication embedded;
 
     @Override
     public String name() {
@@ -45,5 +50,23 @@ public final class LinuxPlatform implements Platform {
     @Override
     public Application createApplication(AppOptions options) {
         return new LinuxApplication(options);
+    }
+
+    @Override
+    public boolean supportsEmbedding() {
+        return true;
+    }
+
+    @Override
+    public synchronized EmbeddedView createEmbeddedView(AppOptions app, WindowOptions options, EmbeddingHost host) {
+        if (!host.isUiThread()) {
+            throw new IllegalStateException("a view must be created on the UI thread of the toolkit that shows it");
+        }
+        if (embedded == null) {
+            LinuxApplication application = new LinuxApplication(app);
+            application.attach(host::runOnUiThread);
+            embedded = application;
+        }
+        return new LinuxWindow(embedded, options, host);
     }
 }

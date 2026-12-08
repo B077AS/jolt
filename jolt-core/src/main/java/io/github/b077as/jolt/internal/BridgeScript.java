@@ -32,6 +32,7 @@ public final class BridgeScript {
                       postMessage: (m) => send(String(m)),
                       onMessage: (cb) => { listeners.add(cb); return () => listeners.delete(cb); },
                       onCloseRequest,
+                      ready: () => send('\\u0001jolt-ready'),
                       saveAs: (data, options) => {
                         const f = window.__joltSaveAs;
                         return f ? f(data, options) : Promise.reject(new Error("saveAs is not enabled: call enableSaveAs() on the Java window"));
