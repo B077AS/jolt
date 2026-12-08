@@ -40,6 +40,7 @@
     <module>jolt-win32</module>
     <module>jolt-linux</module>
     <module>jolt-credentials</module>
+    <module>jolt-javafx</module>
     <module>jolt-spring-boot-starter</module>
   </modules>
 
@@ -76,6 +77,11 @@
       <dependency>
         <groupId>io.github.b077as</groupId>
         <artifactId>jolt-credentials</artifactId>
+        <version>${project.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>io.github.b077as</groupId>
+        <artifactId>jolt-javafx</artifactId>
         <version>${project.version}</version>
       </dependency>
       <dependency>

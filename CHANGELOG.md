@@ -1,10 +1,74 @@
 # Changelog
 
-All published versions of Jolt, newest first. Every module (`jolt-core`, `jolt-win32`, `jolt-linux`, `jolt-credentials`, `jolt-spring-boot-starter`) is
+All published versions of Jolt, newest first. Every module (`jolt-core`, `jolt-win32`, `jolt-linux`, `jolt-credentials`, `jolt-javafx`, `jolt-spring-boot-starter`) is
 released with the same version number. Jolt is early software (version 0.x): APIs can still change between versions, and
 this file says when they do.
 
 The latest version is the one on [Maven Central](https://central.sonatype.com/artifact/io.github.b077as/jolt-core).
+
+## 0.5.3 - 2026-12-08
+
+### Added
+- **`jolt-javafx`: a web page as a JavaFX node.** `JoltView` is a `Region`; `view.page()` is a `WebWindow`, so `loadResources` with a `Router`,
+  `loadHtml`, `eval`, messages, `Rpc`, the `SecurityPolicy`, downloads, load and crash events, `setContextMenu` and `edit` work on it as they do
+  on a window. The browser draws off-screen and JavaFX shows its pixels like an image, so JavaFX menus, modals, tooltips and animations
+  can sit over the page, which a web view in a window of its own cannot allow; the page can also be clipped, faded, rotated or made
+  transparent (`makeBackgroundTransparent`). Pointer, wheel, keyboard and focus go to the page; the page's cursor is the view's cursor; a
+  context menu provider's `Menu` is shown as a JavaFX `ContextMenu`. `JoltFx.configure(AppOptions)` sets the data directory.
+  - **Windows** (Windows 10 1903 or later): WebView2 in visual hosting mode, captured with Windows.Graphics.Capture and copied, changed
+    rectangle by rectangle, into a JavaFX `PixelBuffer`. The web view is a child of the stage's window, so it gets the keyboard (and input
+    methods) from the system; Tab leaves the page into the JavaFX controls and shortcut keys reach the scene. The browser's own
+    drop-down lists, tooltips and context menus appear in the right place, also after the window moves. Tested on Windows 11: pixels
+    equal the browser's at 100%, 125% and 150% scaling, 145 frames a second reach JavaFX at 1920x1009, and the delay from a change in the
+    page to it being on screen is about the same as in a window of its own once JavaFX renders at the screen's rate
+    (`-Djavafx.animation.pulse`).
+  - **Linux**: WebKitGTK in a `GtkOffscreenWindow` on JavaFX's own GTK thread; the pointer and keys are handed over as GDK events,
+    drop-down lists become JavaFX menus, the cursor and tooltips come from a small script in the page. Tested on Linux in Docker (X11,
+    software rendering).
+  - Tested (`JoltViewTest`, 14 tests in a real window on both systems, with made-up JavaFX events so that the pointer is never moved):
+    pixels, JavaFX nodes drawn over the page (checked in a scene snapshot, which a native window could not appear in), clip and opacity,
+    clicks and cursors, a text selection dragged out of the view and back (the page is not told the pointer left while a button is held), resizing, a context menu provider, `Rpc` with a `Router` over the app's own origin, the security policy,
+    transparency, a hidden view that keeps its last pixels, disposing, and typed text on Linux.
+- **The platform SPI** (`io.github.b077as.jolt.spi`) has `Platform.supportsEmbedding`, `createEmbeddedView` and `findNativeWindow`, with
+  `EmbeddedView` (what a backend gives a toolkit: layout, frames, input) and `EmbeddingHost` (what the toolkit gives the backend).
+- **A placeholder while the web view starts** (`WindowOptions.withPlaceholder(Placeholder)`). A window created hidden appears at once
+  and shows a skeleton drawn by the operating system: a background colour, blocks placed against the window's edges like absolutely
+  positioned CSS boxes (so they fit any window size, with rounded corners if wanted), an optional PNG picture (centred, contained,
+  covering or stretched) and a gentle pulse, with the "starting" pointer over it. The page loads behind it as if it were shown (timers
+  and animation frames at full speed) and takes its place at the first of `show()`, the page's new `jolt.ready()` or a reveal timeout
+  (10 s by default). Meanwhile `isVisible()` is `false` and the new `WebWindow.isShowingPlaceholder()` is `true`, so code that shows a
+  hidden window once its page is ready keeps working unchanged; `show()` does not pull the window to the front a second time. A
+  frameless window can be dragged by its placeholder. Windows keeps the web view just outside the client area and paints with GDI;
+  Linux lays a Cairo drawing area over the web view in a `GtkOverlay`. Measured on Windows 11: the first pixels of a test page come
+  0.35 s after the program starts instead of 1.5 s; QueryExe's window 1.3 s instead of 4.2 s. Tested by `PlaceholdersTest` (22),
+  seven contract tests in a real window, and pixel checks of what each backend draws (`WindowsPlaceholderTest`, `LinuxPlaceholderTest`).
+
+### Fixed
+- **Frameless windows on KDE Plasma under Wayland** had a title bar and border from KWin: GTK only tells the compositor that a
+  window draws its own decorations when GTK draws a title bar itself. Jolt now says so for frameless windows on Wayland. Checked
+  with screenshots on Plasma 6.7 (Wayland and X11); GNOME, which never adds server-side decorations, is not affected.
+- **`jolt-javafx` on Linux: a transparent page showed the GTK theme's window colour** instead of what is behind the view (the
+  off-screen window painted its theme background under the web view; with a dark theme the page sat on dark grey).
+
+### Tested on Linux since
+On a real desktop (Kali, KDE Plasma 6.7, GTK 3.24.52, WebKitGTK 2.52.6, one 1920x1080 monitor at 100%), under Wayland and X11: the whole
+`jolt-linux` suite (219 tests, including the seven placeholder contract tests), and `jolt-javafx` (20 tests; JavaFX runs on XWayland).
+The placeholder was also checked by screenshots on both: blocks, rounded corners, the pulse animating, frameless, and the page in
+its place after `show()`.
+
+### Not yet verified
+- The placeholder on Windows 10, and how the reveal looks to the eye (checked by sampling screen pixels every 20 ms on Windows: no
+  white or dark frame in between, but a single frame could slip through); on Linux the busy cursor and dragging a frameless window
+  by its placeholder were not tried.
+- `jolt-javafx` on Linux with several monitors or fractional scaling, and whether WebKitGTK renders on the GPU there; on Windows 10;
+  with a screen reader (the page is not visible to one on Windows). `JoltViewTest.aSelectionDragThatLeavesTheViewAndComesBack...`
+  failed once in about ten runs on the Linux desktop (not reproduced; possibly the real pointer resting over the test window).
+- Not supported yet: dragging files into or out of the page, input methods for Asian languages on Linux, Tab leaving the page on Linux.
+
+### Changed
+- `WindowOptions` has a new record component, `placeholder`. The constructor without it is kept.
+- `WebView2Abi` was generated again with the visual-hosting interfaces added (`ICoreWebView2CompositionController`, `Environment3`,
+  `Controller3` and the handlers); the interfaces that were there before are unchanged.
 
 ## 0.5.2 - 2026-12-01
 

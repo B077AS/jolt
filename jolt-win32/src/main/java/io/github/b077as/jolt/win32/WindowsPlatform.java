@@ -45,4 +45,20 @@ public final class WindowsPlatform implements Platform {
     public Application createApplication(AppOptions options) {
         return new WindowsApplication(options);
     }
+
+    @Override
+    public boolean supportsEmbedding() {
+        return true; // needs Windows 10 1903 or later; a system without it reports that when the first view starts
+    }
+
+    @Override
+    public io.github.b077as.jolt.spi.EmbeddedView createEmbeddedView(AppOptions app, io.github.b077as.jolt.WindowOptions options,
+                                                                      io.github.b077as.jolt.spi.EmbeddingHost host) {
+        return new WindowsEmbeddedView(app, options, host);
+    }
+
+    @Override
+    public long findNativeWindow(int clientX, int clientY, int clientWidth, int clientHeight) {
+        return EmbeddedWin32.findClient(clientX, clientY, clientWidth, clientHeight, 2);
+    }
 }

@@ -74,6 +74,12 @@ final class Gtk {
     private static final MethodHandle GTK_WINDOW_FULLSCREEN = h(GTK, "gtk_window_fullscreen", FunctionDescriptor.ofVoid(ADDRESS));
     private static final MethodHandle GTK_WINDOW_UNFULLSCREEN = h(GTK, "gtk_window_unfullscreen", FunctionDescriptor.ofVoid(ADDRESS));
     private static final MethodHandle GTK_WINDOW_SET_DECORATED = h(GTK, "gtk_window_set_decorated", FunctionDescriptor.ofVoid(ADDRESS, JAVA_INT));
+    private static final MethodHandle GTK_WIDGET_REALIZE = h(GTK, "gtk_widget_realize", FunctionDescriptor.ofVoid(ADDRESS));
+    private static final MethodHandle GTK_WIDGET_GET_WINDOW = h(GTK, "gtk_widget_get_window", FunctionDescriptor.of(ADDRESS, ADDRESS));
+    private static final MethodHandle G_TYPE_CHECK_INSTANCE_IS_A = h(GOBJECT, "g_type_check_instance_is_a", FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_LONG));
+    /** Absent when GTK was built without Wayland. */
+    private static final MethodHandle GDK_WAYLAND_DISPLAY_GET_TYPE = optional(GTK, "gdk_wayland_display_get_type", FunctionDescriptor.of(JAVA_LONG));
+    private static final MethodHandle GDK_WAYLAND_WINDOW_ANNOUNCE_CSD = optional(GTK, "gdk_wayland_window_announce_csd", FunctionDescriptor.ofVoid(ADDRESS));
     private static final MethodHandle GTK_WINDOW_CLOSE = h(GTK, "gtk_window_close", FunctionDescriptor.ofVoid(ADDRESS));
     private static final MethodHandle GTK_WINDOW_SET_RESIZABLE = h(GTK, "gtk_window_set_resizable", FunctionDescriptor.ofVoid(ADDRESS, JAVA_INT));
     private static final MethodHandle GTK_WINDOW_GET_DECORATED =h(GTK, "gtk_window_get_decorated", FunctionDescriptor.of(JAVA_INT, ADDRESS));
@@ -176,6 +182,10 @@ final class Gtk {
 
     private static MethodHandle h(SymbolLookup lib, String name, FunctionDescriptor fd, Linker.Option... options) {
         return Native.downcall(lib, name, fd, options);
+    }
+
+    private static MethodHandle optional(SymbolLookup lib, String name, FunctionDescriptor fd) {
+        return lib.find(name).map(address -> Native.LINKER.downcallHandle(address, fd)).orElse(null);
     }
 
     /** Forces class initialization, which loads every library and resolves every symbol (throws if any is missing). */
@@ -353,6 +363,31 @@ final class Gtk {
     /** Removes (or restores) the window manager's title bar and border. Before the window is shown. */
     static void windowSetDecorated(MemorySegment window, boolean decorated) {
         call(GTK_WINDOW_SET_DECORATED, window, decorated ? 1 : 0);
+        if (!decorated) {
+            announceOwnDecorations(window);
+        }
+    }
+
+    /**
+     * Tells a Wayland compositor that offers server-side decorations (KWin, through {@code org_kde_kwin_server_decoration}) that
+     * the window draws its own, so it adds no title bar and border. GTK only says so for windows with its own client-side title
+     * bar; an undecorated window says nothing, and KWin then decorates it. Realizes the window (its Wayland surface is made
+     * then). Nothing under X11, or with a compositor without server-side decorations (GNOME).
+     */
+    private static void announceOwnDecorations(MemorySegment window) {
+        if (GDK_WAYLAND_DISPLAY_GET_TYPE == null || GDK_WAYLAND_WINDOW_ANNOUNCE_CSD == null) {
+            return;
+        }
+        MemorySegment display = (MemorySegment) call(GDK_DISPLAY_GET_DEFAULT);
+        if (display.equals(MemorySegment.NULL)
+                || (int) call(G_TYPE_CHECK_INSTANCE_IS_A, display, (long) call(GDK_WAYLAND_DISPLAY_GET_TYPE)) == 0) {
+            return; // X11
+        }
+        call(GTK_WIDGET_REALIZE, window);
+        MemorySegment gdkWindow = (MemorySegment) call(GTK_WIDGET_GET_WINDOW, window);
+        if (!gdkWindow.equals(MemorySegment.NULL)) {
+            call(GDK_WAYLAND_WINDOW_ANNOUNCE_CSD, gdkWindow);
+        }
     }
 
     /** Asks the window to close as its close button does: the {@code delete-event} signal, which may keep it. For tests. */

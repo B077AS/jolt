@@ -449,8 +449,20 @@ public interface WebWindow {
      * Shows the window and starts the web view painting. Works the same for a window created hidden
      * ({@link WindowOptions#visible()} {@code false}): the page then renders as soon as the window appears. A window that
      * was asked to start maximized is maximized now.
+     *
+     * <p>A window that is {@linkplain #isShowingPlaceholder() showing its placeholder} is already on screen: this replaces the
+     * placeholder with the page (and shows the window again if it was hidden meanwhile).
      */
     void show();
+
+    /**
+     * Whether the window is on screen showing its {@link Placeholder} instead of the page: from its creation until
+     * {@link #show()}, the page's {@code jolt.ready()} or the placeholder's reveal timeout. Meanwhile {@link #isVisible()}
+     * answers {@code false}. Can be called from any thread.
+     */
+    default boolean isShowingPlaceholder() {
+        return false;
+    }
 
     void hide();
 
@@ -468,7 +480,11 @@ public interface WebWindow {
      */
     boolean isFocused();
 
-    /** Whether the window is shown (not hidden with {@link #hide()}, by {@link CloseBehavior#HIDE} or before {@link #show()}). Can be called from any thread. */
+    /**
+     * Whether the window is shown (not hidden with {@link #hide()}, by {@link CloseBehavior#HIDE} or before {@link #show()}).
+     * {@code false} while the window {@linkplain #isShowingPlaceholder() shows its placeholder}: the page is not on screen yet.
+     * Can be called from any thread.
+     */
     boolean isVisible();
 
     /**

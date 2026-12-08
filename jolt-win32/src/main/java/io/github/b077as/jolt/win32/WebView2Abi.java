@@ -1118,4 +1118,144 @@ final class WebView2Abi {
         static final int GET_CAN_RESUME = 21;
         private ICoreWebView2DownloadOperation() {}
     }
+
+    /** {@code ICoreWebView2Environment3}, 11 vtable slots. */
+    static final class ICoreWebView2Environment3 {
+        static final String IID = "80a22ae3-be7c-4ce2-afe1-5a50056cdeeb";
+        static final int QUERY_INTERFACE = 0;
+        static final int ADD_REF = 1;
+        static final int RELEASE = 2;
+        static final int CREATE_CORE_WEB_VIEW2_CONTROLLER = 3;
+        static final int CREATE_WEB_RESOURCE_RESPONSE = 4;
+        static final int GET_BROWSER_VERSION_STRING = 5;
+        static final int ADD_NEW_BROWSER_VERSION_AVAILABLE = 6;
+        static final int REMOVE_NEW_BROWSER_VERSION_AVAILABLE = 7;
+        static final int CREATE_WEB_RESOURCE_REQUEST = 8;
+        static final int CREATE_CORE_WEB_VIEW2_COMPOSITION_CONTROLLER = 9;
+        static final int CREATE_CORE_WEB_VIEW2_POINTER_INFO = 10;
+        private ICoreWebView2Environment3() {}
+    }
+
+    /** {@code ICoreWebView2CompositionController}, 11 vtable slots. */
+    static final class ICoreWebView2CompositionController {
+        static final String IID = "3df9b733-b9ae-4a15-86b4-eb9ee9826469";
+        static final int QUERY_INTERFACE = 0;
+        static final int ADD_REF = 1;
+        static final int RELEASE = 2;
+        static final int GET_ROOT_VISUAL_TARGET = 3;
+        static final int PUT_ROOT_VISUAL_TARGET = 4;
+        static final int SEND_MOUSE_INPUT = 5;
+        static final int SEND_POINTER_INPUT = 6;
+        static final int GET_CURSOR = 7;
+        static final int GET_SYSTEM_CURSOR_ID = 8;
+        static final int ADD_CURSOR_CHANGED = 9;
+        static final int REMOVE_CURSOR_CHANGED = 10;
+        private ICoreWebView2CompositionController() {}
+    }
+
+    /** {@code ICoreWebView2CompositionController3}, 16 vtable slots. */
+    static final class ICoreWebView2CompositionController3 {
+        static final String IID = "9570570e-4d76-4361-9ee1-f04d0dbdfb1e";
+        static final int QUERY_INTERFACE = 0;
+        static final int ADD_REF = 1;
+        static final int RELEASE = 2;
+        static final int GET_ROOT_VISUAL_TARGET = 3;
+        static final int PUT_ROOT_VISUAL_TARGET = 4;
+        static final int SEND_MOUSE_INPUT = 5;
+        static final int SEND_POINTER_INPUT = 6;
+        static final int GET_CURSOR = 7;
+        static final int GET_SYSTEM_CURSOR_ID = 8;
+        static final int ADD_CURSOR_CHANGED = 9;
+        static final int REMOVE_CURSOR_CHANGED = 10;
+        static final int GET_AUTOMATION_PROVIDER = 11;
+        static final int DRAG_ENTER = 12;
+        static final int DRAG_LEAVE = 13;
+        static final int DRAG_OVER = 14;
+        static final int DROP = 15;
+        private ICoreWebView2CompositionController3() {}
+    }
+
+    /** {@code ICoreWebView2Controller3}, 36 vtable slots. */
+    static final class ICoreWebView2Controller3 {
+        static final String IID = "f9614724-5d2b-41dc-aef7-73d62b51543b";
+        static final int QUERY_INTERFACE = 0;
+        static final int ADD_REF = 1;
+        static final int RELEASE = 2;
+        static final int GET_IS_VISIBLE = 3;
+        static final int PUT_IS_VISIBLE = 4;
+        static final int GET_BOUNDS = 5;
+        static final int PUT_BOUNDS = 6;
+        static final int GET_ZOOM_FACTOR = 7;
+        static final int PUT_ZOOM_FACTOR = 8;
+        static final int ADD_ZOOM_FACTOR_CHANGED = 9;
+        static final int REMOVE_ZOOM_FACTOR_CHANGED = 10;
+        static final int SET_BOUNDS_AND_ZOOM_FACTOR = 11;
+        static final int MOVE_FOCUS = 12;
+        static final int ADD_MOVE_FOCUS_REQUESTED = 13;
+        static final int REMOVE_MOVE_FOCUS_REQUESTED = 14;
+        static final int ADD_GOT_FOCUS = 15;
+        static final int REMOVE_GOT_FOCUS = 16;
+        static final int ADD_LOST_FOCUS = 17;
+        static final int REMOVE_LOST_FOCUS = 18;
+        static final int ADD_ACCELERATOR_KEY_PRESSED = 19;
+        static final int REMOVE_ACCELERATOR_KEY_PRESSED = 20;
+        static final int GET_PARENT_WINDOW = 21;
+        static final int PUT_PARENT_WINDOW = 22;
+        static final int NOTIFY_PARENT_WINDOW_POSITION_CHANGED = 23;
+        static final int CLOSE = 24;
+        static final int GET_CORE_WEB_VIEW2 = 25;
+        static final int GET_DEFAULT_BACKGROUND_COLOR = 26;
+        static final int PUT_DEFAULT_BACKGROUND_COLOR = 27;
+        static final int GET_RASTERIZATION_SCALE = 28;
+        static final int PUT_RASTERIZATION_SCALE = 29;
+        static final int GET_SHOULD_DETECT_MONITOR_SCALE_CHANGES = 30;
+        static final int PUT_SHOULD_DETECT_MONITOR_SCALE_CHANGES = 31;
+        static final int ADD_RASTERIZATION_SCALE_CHANGED = 32;
+        static final int REMOVE_RASTERIZATION_SCALE_CHANGED = 33;
+        static final int GET_BOUNDS_MODE = 34;
+        static final int PUT_BOUNDS_MODE = 35;
+        private ICoreWebView2Controller3() {}
+    }
+
+    /** {@code ICoreWebView2CreateCoreWebView2CompositionControllerCompletedHandler}, 4 vtable slots. */
+    static final class ICoreWebView2CreateCoreWebView2CompositionControllerCompletedHandler {
+        static final String IID = "02fab84b-1428-4fb7-ad45-1b2e64736184";
+        static final int QUERY_INTERFACE = 0;
+        static final int ADD_REF = 1;
+        static final int RELEASE = 2;
+        static final int INVOKE = 3;
+        private ICoreWebView2CreateCoreWebView2CompositionControllerCompletedHandler() {}
+    }
+
+    /** {@code ICoreWebView2CursorChangedEventHandler}, 4 vtable slots. */
+    static final class ICoreWebView2CursorChangedEventHandler {
+        static final String IID = "9da43ccc-26e1-4dad-b56c-d8961c94c571";
+        static final int QUERY_INTERFACE = 0;
+        static final int ADD_REF = 1;
+        static final int RELEASE = 2;
+        static final int INVOKE = 3;
+        private ICoreWebView2CursorChangedEventHandler() {}
+    }
+
+    /** {@code ICoreWebView2MoveFocusRequestedEventHandler}, 4 vtable slots. */
+    static final class ICoreWebView2MoveFocusRequestedEventHandler {
+        static final String IID = "69035451-6dc7-4cb8-9bce-b2bd70ad289f";
+        static final int QUERY_INTERFACE = 0;
+        static final int ADD_REF = 1;
+        static final int RELEASE = 2;
+        static final int INVOKE = 3;
+        private ICoreWebView2MoveFocusRequestedEventHandler() {}
+    }
+
+    /** {@code ICoreWebView2MoveFocusRequestedEventArgs}, 6 vtable slots. */
+    static final class ICoreWebView2MoveFocusRequestedEventArgs {
+        static final String IID = "2d6aa13b-3839-4a15-92fc-d88b3c0d9c9d";
+        static final int QUERY_INTERFACE = 0;
+        static final int ADD_REF = 1;
+        static final int RELEASE = 2;
+        static final int GET_REASON = 3;
+        static final int GET_HANDLED = 4;
+        static final int PUT_HANDLED = 5;
+        private ICoreWebView2MoveFocusRequestedEventArgs() {}
+    }
 }

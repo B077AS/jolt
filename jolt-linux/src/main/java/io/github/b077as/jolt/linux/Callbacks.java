@@ -80,6 +80,16 @@ final class Callbacks {
     static final MemorySegment DRAG_FAILED;
     /** {@code GLogFunc}: drops {@link Gtk#KNOWN_NOISE}, prints everything else as GLib would. */
     static final MemorySegment LOG;
+    /** {@code damage-event} on an off-screen window: part of what it draws changed; returns FALSE; user_data is the window id. */
+    static final MemorySegment DAMAGE;
+    /** {@code show-option-menu} on the web view: a {@code <select>} was opened; returns TRUE if shown by us; user_data is the window id. */
+    static final MemorySegment SHOW_OPTION_MENU;
+    /** {@code draw} on a window's placeholder: returns TRUE; user_data is the window id. */
+    static final MemorySegment PLACEHOLDER_DRAW;
+    /** {@code GtkTickCallback} on a window's placeholder (its pulse): returns G_SOURCE_CONTINUE or G_SOURCE_REMOVE; user_data is the window id. */
+    static final MemorySegment PLACEHOLDER_TICK;
+    /** {@code button-press-event} on a window's placeholder: returns TRUE; user_data is the window id. */
+    static final MemorySegment PLACEHOLDER_PRESS;
 
     static {
         MethodHandles.Lookup lookup = MethodHandles.lookup();
@@ -168,6 +178,21 @@ final class Callbacks {
         DRAG_FAILED = stub(lookup, forever, "onDragFailed",
                 MethodType.methodType(int.class, MemorySegment.class, MemorySegment.class, int.class, MemorySegment.class),
                 FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS, JAVA_INT, ADDRESS), 0);
+        DAMAGE = stub(lookup, forever, "onDamage",
+                MethodType.methodType(int.class, MemorySegment.class, MemorySegment.class, MemorySegment.class),
+                FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS, ADDRESS), 0);
+        SHOW_OPTION_MENU = stub(lookup, forever, "onShowOptionMenu",
+                MethodType.methodType(int.class, MemorySegment.class, MemorySegment.class, MemorySegment.class, MemorySegment.class, MemorySegment.class),
+                FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS), 0);
+        PLACEHOLDER_DRAW = stub(lookup, forever, "onPlaceholderDraw",
+                MethodType.methodType(int.class, MemorySegment.class, MemorySegment.class, MemorySegment.class),
+                FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS, ADDRESS), 1);
+        PLACEHOLDER_TICK = stub(lookup, forever, "onPlaceholderTick",
+                MethodType.methodType(int.class, MemorySegment.class, MemorySegment.class, MemorySegment.class),
+                FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS, ADDRESS), 0);
+        PLACEHOLDER_PRESS = stub(lookup, forever, "onPlaceholderPress",
+                MethodType.methodType(int.class, MemorySegment.class, MemorySegment.class, MemorySegment.class),
+                FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS, ADDRESS), 1);
         LOG = stub(lookup, forever, "onLog",
                 MethodType.methodType(void.class, MemorySegment.class, int.class, MemorySegment.class, MemorySegment.class),
                 FunctionDescriptor.ofVoid(ADDRESS, JAVA_INT, ADDRESS, ADDRESS), 0);
@@ -389,6 +414,40 @@ final class Callbacks {
             window.onDragFailed();
         }
         return 0; // FALSE: GTK shows its usual "snap back"
+    }
+
+    private static int onDamage(MemorySegment widget, MemorySegment event, MemorySegment data) {
+        LinuxWindow window = Registry.get(data.address(), LinuxWindow.class);
+        if (window != null) {
+            window.onDamage(event);
+        }
+        return 0; // FALSE: GTK carries on
+    }
+
+    private static int onPlaceholderDraw(MemorySegment area, MemorySegment cr, MemorySegment data) {
+        LinuxWindow window = Registry.get(data.address(), LinuxWindow.class);
+        if (window != null) {
+            window.onPlaceholderDraw(cr);
+        }
+        return 1; // TRUE: drawn
+    }
+
+    private static int onPlaceholderTick(MemorySegment area, MemorySegment frameClock, MemorySegment data) {
+        LinuxWindow window = Registry.get(data.address(), LinuxWindow.class);
+        return window != null && window.onPlaceholderTick() ? 1 : 0; // G_SOURCE_CONTINUE : G_SOURCE_REMOVE
+    }
+
+    private static int onPlaceholderPress(MemorySegment area, MemorySegment event, MemorySegment data) {
+        LinuxWindow window = Registry.get(data.address(), LinuxWindow.class);
+        if (window != null) {
+            window.onPlaceholderPress(event);
+        }
+        return 1; // TRUE: nothing else gets the press
+    }
+
+    private static int onShowOptionMenu(MemorySegment webView, MemorySegment menu, MemorySegment event, MemorySegment rectangle, MemorySegment data) {
+        LinuxWindow window = Registry.get(data.address(), LinuxWindow.class);
+        return window != null && window.onShowOptionMenu(menu, rectangle) ? 1 : 0;
     }
 
     private static void onLog(MemorySegment domain, int level, MemorySegment message, MemorySegment data) {

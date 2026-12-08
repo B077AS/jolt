@@ -54,6 +54,8 @@ final class LinuxApplication implements Application {
     private volatile Thread uiThread;
     private volatile boolean loopReady;
     private boolean started;
+    /** Set when this application shares a GTK main loop that another toolkit (JavaFX) runs: tasks go to that toolkit's UI thread. */
+    private volatile java.util.function.Consumer<Runnable> embeddedDispatcher;
     private final SessionEnds sessionEnds = new SessionEnds(this::dispatch, this::quit);
 
     LinuxApplication(AppOptions options) {
@@ -113,6 +115,30 @@ final class LinuxApplication implements Application {
                 Thread.currentThread().interrupt();
             }
         }
+    }
+
+    /**
+     * Joins the GTK main loop that another toolkit runs on the calling thread, and has no loop of its own: {@code dispatcher} runs a task on
+     * that thread, later. For views drawn into JavaFX; windows of this application are not meant to be made then.
+     */
+    void attach(java.util.function.Consumer<Runnable> dispatcher) {
+        if (started) {
+            throw new IllegalStateException("this Application is running already");
+        }
+        started = true;
+        uiThread = Thread.currentThread();
+        try {
+            Gtk.load();
+        } catch (LinkageError | IllegalArgumentException e) {
+            throw new JoltException("GTK 3 / WebKitGTK 4.1 are not installed: " + LinuxPlatform.INSTALL_HINT, e);
+        }
+        if (!Gtk.initCheck()) { // already open if the other toolkit started it; this only checks
+            throw new JoltException("GTK could not open a display (is DISPLAY or WAYLAND_DISPLAY set?)");
+        }
+        webContext = createWebContext();
+        Gtk.connect(webContext, "download-started", Callbacks.DOWNLOAD_STARTED, MemorySegment.ofAddress(id));
+        embeddedDispatcher = dispatcher;
+        loopReady = true;
     }
 
     private DesktopEntry desktopEntry;
@@ -242,6 +268,11 @@ final class LinuxApplication implements Application {
 
     @Override
     public void dispatch(Runnable task) {
+        java.util.function.Consumer<Runnable> embedded = embeddedDispatcher;
+        if (embedded != null) {
+            embedded.accept(task);
+            return;
+        }
         queue.add(task);
         if (loopReady) {
             armWakeUp();

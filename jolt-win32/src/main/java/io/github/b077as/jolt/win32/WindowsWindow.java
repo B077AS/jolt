@@ -30,6 +30,7 @@ import io.github.b077as.jolt.internal.NativeDialogHost;
 import io.github.b077as.jolt.internal.NativeFileDragHost;
 import io.github.b077as.jolt.internal.NativeResourceHost;
 import io.github.b077as.jolt.internal.PageCloseProtocol;
+import io.github.b077as.jolt.internal.Placeholders;
 import io.github.b077as.jolt.internal.PageFileDrag;
 import io.github.b077as.jolt.internal.PageGoneException;
 import io.github.b077as.jolt.internal.PageRpc;
@@ -42,6 +43,7 @@ import io.github.b077as.jolt.internal.ffi.Native;
 import java.lang.foreign.Arena;
 import java.lang.foreign.MemorySegment;
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -50,6 +52,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.Supplier;
@@ -161,6 +164,13 @@ final class WindowsWindow implements WebWindow, NativeResourceHost, NativeDialog
     private boolean overlayPressed;
     /** Off in tests that send the overlay pointer messages by hand: the real pointer is not over it, so Windows would end the hover at once. */
     boolean trackPointerLeave = true;
+    /** What the window shows until its page is revealed; null without a placeholder and once revealed. UI thread. */
+    private WindowsPlaceholder placeholder;
+    /**
+     * The placeholder is up: the web view is kept beside the client area, where it renders as if on screen but cannot be seen.
+     * Readable from any thread.
+     */
+    private volatile boolean placeholderUp;
 
     /** Must be called on the UI thread. */
     WindowsWindow(WindowsApplication app, WindowOptions options) {
@@ -214,8 +224,16 @@ final class WindowsWindow implements WebWindow, NativeResourceHost, NativeDialog
             center();
         }
         maximizeOnFirstShow = startMaximized;
-        if (options.visible()) {
+        if (!options.visible() && options.placeholder() != null) {
+            placeholder = new WindowsPlaceholder(options.placeholder(), options.backgroundRgb());
+            placeholderUp = true;
+        }
+        if (options.visible() || placeholderUp) {
             display();
+        }
+        if (placeholderUp) {
+            placeholder.start(hwnd);
+            revealAfter(options.placeholder().revealTimeout());
         }
         initWebView();
     }
@@ -412,10 +430,21 @@ public CompletableFuture<String> eval(String script) {
     @Override
     public void show() {
         app.dispatch(() -> {
-            if (!destroyed) {
+            if (destroyed) {
+                return;
+            }
+            // A placeholder window is already on screen: showing it again would pull it in front of whatever the user
+            // switched to while it started.
+            if (!placeholderUp || !Win32.isWindowVisible(hwnd)) {
                 display();
             }
+            revealPlaceholder();
         });
+    }
+
+    @Override
+    public boolean isShowingPlaceholder() {
+        return placeholderUp && !destroyed && Win32.isWindowVisible(hwnd);
     }
 
     @Override
@@ -448,7 +477,7 @@ public CompletableFuture<String> eval(String script) {
 
     @Override
     public boolean isVisible() {
-        return !destroyed && Win32.isWindowVisible(hwnd);
+        return !destroyed && !placeholderUp && Win32.isWindowVisible(hwnd);
     }
 
     @Override
@@ -1368,6 +1397,9 @@ public CompletableFuture<String> eval(String script) {
             }
             case Win32.WM_SIZE -> {
                 resizeWebView();
+                if (placeholder != null) {
+                    WindowsPlaceholder.invalidate(hwnd); // blocks tied to the right or bottom edge move
+                }
                 if (options.frameless() && (wParam == Win32.SIZE_MAXIMIZED || wParam == Win32.SIZE_RESTORED)
                         && (wParam == Win32.SIZE_MAXIMIZED) != sentMaximized) {
                     pushFrameState();
@@ -1406,7 +1438,35 @@ public CompletableFuture<String> eval(String script) {
                 syncWebViewVisibility(wParam != 0);
                 return null; // the system still does its own handling
             }
+            case WindowsPlaceholder.WM_PAINT -> {
+                if (placeholder == null) {
+                    return null;
+                }
+                placeholder.paint(hwnd);
+                return 0L;
+            }
+            case WindowsPlaceholder.WM_TIMER -> {
+                if (wParam != WindowsPlaceholder.TIMER_ID || placeholder == null) {
+                    return null;
+                }
+                WindowsPlaceholder.invalidate(hwnd); // the next frame of the pulse
+                return 0L;
+            }
+            case WindowsPlaceholder.WM_SETCURSOR -> {
+                if (placeholder == null || !placeholder.busyCursor() || (lParam & 0xFFFF) != WindowsPlaceholder.HTCLIENT) {
+                    return null;
+                }
+                WindowsPlaceholder.setStartingCursor();
+                return 1L;
+            }
+            case Win32.WM_NCHITTEST -> {
+                // A frameless window's title bar is in the page, which is not there yet: the placeholder moves the window instead.
+                return placeholderUp && options.frameless() ? (long) Win32.HTCAPTION : null;
+            }
             case Win32.WM_ERASEBKGND -> {
+                if (placeholder != null) {
+                    return 1L; // WM_PAINT draws every pixel
+                }
                 if (backgroundBrush.equals(MemorySegment.NULL)) {
                     return null;
                 }
@@ -1418,7 +1478,7 @@ public CompletableFuture<String> eval(String script) {
                 return 1L; // erased
             }
             case Win32.WM_SETFOCUS -> {
-                if (webViewReady) {
+                if (webViewReady && !placeholderUp) { // keys typed at a placeholder must not reach the page behind it
                     Com.call(controller, WebView2Abi.ICoreWebView2Controller.MOVE_FOCUS, Com.HR_INT, MOVE_FOCUS_PROGRAMMATIC);
                 }
                 return 0L;
@@ -1552,6 +1612,18 @@ public CompletableFuture<String> eval(String script) {
     /** The native window handle, for tests that check the real window state. */
     MemorySegment hwnd() {
         return hwnd;
+    }
+
+    /** The web view's bounds in client pixels {left, top, right, bottom}, or {@code null} before it exists. UI thread; for tests. */
+    int[] webViewBounds() {
+        if (controller.equals(MemorySegment.NULL)) {
+            return null;
+        }
+        try (Arena arena = Arena.ofConfined()) {
+            MemorySegment rect = arena.allocate(Win32.RECT);
+            Com.call(controller, WebView2Abi.ICoreWebView2Controller.GET_BOUNDS, Com.HR_PTR, rect);
+            return new int[] {rect.get(JAVA_INT, 0), rect.get(JAVA_INT, 4), rect.get(JAVA_INT, 8), rect.get(JAVA_INT, 12)};
+        }
     }
 
     /** The colour the web view currently shows behind the page as {@code 0xRRGGBB}, or -1 if it cannot be read. For tests. */
@@ -1716,8 +1788,39 @@ public CompletableFuture<String> eval(String script) {
         try (Arena arena = Arena.ofConfined()) {
             MemorySegment rect = arena.allocate(Win32.RECT);
             Win32.getClientRect(hwnd, rect);
+            if (placeholderUp) {
+                // Entirely beside the client area, at full size: the page lays out and paints as it will when revealed, and
+                // counts as visible (timers and animation frames at full speed), but nothing of it can be seen or clicked.
+                int shift = rect.get(JAVA_INT, 8) + 64;
+                rect.set(JAVA_INT, 0, -shift);
+                rect.set(JAVA_INT, 8, rect.get(JAVA_INT, 8) - shift);
+            }
             Com.call(controller, WebView2Abi.ICoreWebView2Controller.PUT_BOUNDS, Com.HR_RECT, rect);
         }
+    }
+
+    /** Shows the page where the placeholder was, once. UI thread. */
+    private void revealPlaceholder() {
+        if (!placeholderUp || destroyed) {
+            return;
+        }
+        placeholderUp = false;
+        placeholder.dispose(hwnd);
+        placeholder = null;
+        resizeWebView();
+        WindowsPlaceholder.invalidate(hwnd);
+        if (webViewReady && Win32.isForeground(hwnd)) {
+            Com.call(controller, WebView2Abi.ICoreWebView2Controller.MOVE_FOCUS, Com.HR_INT, MOVE_FOCUS_PROGRAMMATIC);
+        }
+    }
+
+    /** Reveals the page after {@code timeout} if nothing else has; {@link Duration#ZERO}: never. */
+    private void revealAfter(Duration timeout) {
+        if (timeout.isZero()) {
+            return;
+        }
+        CompletableFuture.delayedExecutor(timeout.toMillis(), TimeUnit.MILLISECONDS)
+                .execute(() -> app.dispatch(this::revealPlaceholder));
     }
 
     private void initWebView() {
@@ -1796,7 +1899,9 @@ public CompletableFuture<String> eval(String script) {
                         Com.HR_PTR_PTR, accelerator.object, arena.allocate(JAVA_LONG));
             }
             resizeWebView();
-            Com.call(controller, WebView2Abi.ICoreWebView2Controller.MOVE_FOCUS, Com.HR_INT, MOVE_FOCUS_PROGRAMMATIC);
+            if (!placeholderUp) {
+                Com.call(controller, WebView2Abi.ICoreWebView2Controller.MOVE_FOCUS, Com.HR_INT, MOVE_FOCUS_PROGRAMMATIC);
+            }
 
             // Operations queued by callers run only after the bridge script is registered, so every navigation sees it.
             String bridge = BridgeScript.build("window.chrome.webview.postMessage(m)", options.security().bridgeInSubframes());
@@ -2143,6 +2248,10 @@ public CompletableFuture<String> eval(String script) {
             text = Native.readWide(raw);
             Win32.coTaskMemFree(raw);
         }
+        if (Placeholders.isReadyMessage(text)) {
+            revealPlaceholder(); // jolt.ready(): nothing to do without a placeholder
+            return; // never reaches the application's message listeners
+        }
         if (FrameProtocol.isFrameMessage(text)) {
             if (options.frameless()) {
                 FrameProtocol.handle(text, this);
@@ -2379,6 +2488,11 @@ public CompletableFuture<String> eval(String script) {
             return;
         }
         destroyed = true;
+        placeholderUp = false;
+        if (placeholder != null) {
+            placeholder.dispose(hwnd);
+            placeholder = null;
+        }
         events.windowGone();
         WindowClosedException closed = new WindowClosedException();
         for (CompletableFuture<?> future : new ArrayList<>(inflight)) {
