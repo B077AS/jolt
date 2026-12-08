@@ -31,6 +31,7 @@ import io.github.b077as.jolt.internal.FrameScript;
 import io.github.b077as.jolt.internal.NativeDialogHost;
 import io.github.b077as.jolt.internal.NativeFileDragHost;
 import io.github.b077as.jolt.internal.PageCloseProtocol;
+import io.github.b077as.jolt.internal.Placeholders;
 import io.github.b077as.jolt.internal.PageFileDrag;
 import io.github.b077as.jolt.internal.PageGoneException;
 import io.github.b077as.jolt.internal.PageRpc;
@@ -46,6 +47,7 @@ import io.github.b077as.jolt.spi.EmbeddingHost;
 import java.lang.foreign.MemorySegment;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -54,6 +56,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.Supplier;
@@ -127,6 +130,12 @@ final class LinuxWindow implements WebWindow, NativeResourceHost, NativeDialogHo
     private ResourceService resourceService;
     /** The box that holds the menu bar above the web view; NULL until the first menu bar (UI thread). */
     private MemorySegment contentBox = MemorySegment.NULL;
+    /** What sits in the window: the web view, or the overlay that holds it under a placeholder (and keeps holding it after). */
+    private MemorySegment content = MemorySegment.NULL;
+    /** What the window shows until its page is revealed; null without a placeholder and once revealed. UI thread. */
+    private GtkPlaceholder placeholder;
+    /** The placeholder is up, over the web view. Readable from any thread. */
+    private volatile boolean placeholderUp;
     private GtkMenus.Built menuBar;
     private MemorySegment menuAccelGroup = MemorySegment.NULL;
     private volatile ContextMenuProvider contextMenuProvider;
@@ -229,7 +238,14 @@ final class LinuxWindow implements WebWindow, NativeResourceHost, NativeDialogHo
             Gtk.windowSetMinSize(window, options.minWidth(), options.minHeight());
         }
 
-        Gtk.containerAdd(window, webView);
+        if (embedding == null && !options.visible() && options.placeholder() != null) {
+            placeholder = new GtkPlaceholder(options.placeholder(), options.backgroundRgb(), window, webView, id);
+            content = placeholder.content();
+            placeholderUp = true;
+        } else {
+            Gtk.containerAdd(window, webView);
+            content = webView;
+        }
         Gtk.widgetShow(webView);
         if (embedding != null) {
             GtkEmbed.setSizeRequest(webView, viewWidth, viewHeight);
@@ -240,12 +256,16 @@ final class LinuxWindow implements WebWindow, NativeResourceHost, NativeDialogHo
         } else if (options.centered()) {
             Gtk.windowSetPosition(window, Gtk.WIN_POS_CENTER);
         }
-        if (embedding == null && options.visible()) {
+        if (embedding == null && (options.visible() || placeholderUp)) {
             Gtk.widgetShow(window);
             shown = true;
             visible = true;
             maximizeWhenShown = false; // from here the window manager's state counts
             fullscreenWhenShown = false;
+        }
+        if (placeholderUp) {
+            placeholder.focus();
+            revealAfter(options.placeholder().revealTimeout());
         }
         ready.complete(null);
     }
@@ -596,13 +616,19 @@ final class LinuxWindow implements WebWindow, NativeResourceHost, NativeDialogHo
             return;
         }
         app.dispatch(() -> {
-            if (!destroyed) {
+            if (destroyed) {
+                return;
+            }
+            // A placeholder window is already on screen: showing it again would pull it in front of whatever the user
+            // switched to while it started.
+            if (!placeholderUp || !visible) {
                 Gtk.widgetShow(window);
                 shown = true;
                 visible = true;
                 maximizeWhenShown = false;
                 fullscreenWhenShown = false;
             }
+            revealPlaceholder();
         });
     }
 
@@ -654,7 +680,52 @@ final class LinuxWindow implements WebWindow, NativeResourceHost, NativeDialogHo
         if (embedding != null) {
             return viewActive && !destroyed;
         }
-        return visible;
+        return visible && !placeholderUp;
+    }
+
+    @Override
+    public boolean isShowingPlaceholder() {
+        return embedding == null && placeholderUp && visible && !destroyed;
+    }
+
+    // ---- the placeholder (UI thread) ----
+
+    /** Shows the page where the placeholder was, once. */
+    private void revealPlaceholder() {
+        if (!placeholderUp || destroyed) {
+            return;
+        }
+        placeholderUp = false;
+        placeholder.dispose();
+        placeholder = null;
+        GtkPlaceholder.grabFocus(webView);
+    }
+
+    /** Reveals the page after {@code timeout} if nothing else has; {@link Duration#ZERO}: never. */
+    private void revealAfter(Duration timeout) {
+        if (timeout.isZero()) {
+            return;
+        }
+        CompletableFuture.delayedExecutor(timeout.toMillis(), TimeUnit.MILLISECONDS)
+                .execute(() -> app.dispatch(this::revealPlaceholder));
+    }
+
+    void onPlaceholderDraw(MemorySegment cr) {
+        if (placeholder != null) {
+            placeholder.draw(cr);
+        }
+    }
+
+    /** @return whether the pulse goes on */
+    boolean onPlaceholderTick() {
+        return placeholder != null && placeholder.tick();
+    }
+
+    /** A frameless window's title bar is in the page, which is not there yet: dragging the placeholder moves the window instead. */
+    void onPlaceholderPress(MemorySegment event) {
+        if (placeholder != null && options.frameless() && GtkPlaceholder.isMoveButton(event)) {
+            Gtk.windowBeginMoveDrag(window);
+        }
     }
 
     @Override
@@ -877,7 +948,7 @@ final class LinuxWindow implements WebWindow, NativeResourceHost, NativeDialogHo
         menuBarHeight = 0;
         if (menu != null && !menu.items().isEmpty()) {
             if (contentBox.equals(MemorySegment.NULL)) {
-                contentBox = GtkMenus.makeRoomForBar(window, webView);
+                contentBox = GtkMenus.makeRoomForBar(window, content);
             }
             menuAccelGroup = GtkMenus.newAccelGroup();
             GtkMenus.addAccelGroup(window, menuAccelGroup);
@@ -1196,6 +1267,10 @@ final class LinuxWindow implements WebWindow, NativeResourceHost, NativeDialogHo
             EmbeddedHover.Hover hover = EmbeddedHover.parse(text);
             embedding.cursorChanged(hover.cursor());
             embedding.tooltipChanged(hover.title());
+            return; // never reaches the application's message listeners
+        }
+        if (Placeholders.isReadyMessage(text)) {
+            revealPlaceholder(); // jolt.ready(): nothing to do without a placeholder
             return; // never reaches the application's message listeners
         }
         if (DownloadNameScript.isNameMessage(text)) {
@@ -1562,6 +1637,11 @@ final class LinuxWindow implements WebWindow, NativeResourceHost, NativeDialogHo
         inflight.clear();
         ready.completeExceptionally(closed); // no-op if already completed
 
+        placeholderUp = false;
+        if (placeholder != null) {
+            placeholder.release(); // its drawing area goes with the window
+            placeholder = null;
+        }
         if (menuBar != null) {
             menuBar.release(); // the widgets go with the window; only the callbacks have to be forgotten
             menuBar = null;

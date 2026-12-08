@@ -31,13 +31,27 @@ The latest version is the one on [Maven Central](https://central.sonatype.com/ar
     transparency, a hidden view that keeps its last pixels, disposing, and typed text on Linux.
 - **The platform SPI** (`io.github.b077as.jolt.spi`) has `Platform.supportsEmbedding`, `createEmbeddedView` and `findNativeWindow`, with
   `EmbeddedView` (what a backend gives a toolkit: layout, frames, input) and `EmbeddingHost` (what the toolkit gives the backend).
+- **A placeholder while the web view starts** (`WindowOptions.withPlaceholder(Placeholder)`). A window created hidden appears at once
+  and shows a skeleton drawn by the operating system: a background colour, blocks placed against the window's edges like absolutely
+  positioned CSS boxes (so they fit any window size, with rounded corners if wanted), an optional PNG picture (centred, contained,
+  covering or stretched) and a gentle pulse, with the "starting" pointer over it. The page loads behind it as if it were shown (timers
+  and animation frames at full speed) and takes its place at the first of `show()`, the page's new `jolt.ready()` or a reveal timeout
+  (10 s by default). Meanwhile `isVisible()` is `false` and the new `WebWindow.isShowingPlaceholder()` is `true`, so code that shows a
+  hidden window once its page is ready keeps working unchanged; `show()` does not pull the window to the front a second time. A
+  frameless window can be dragged by its placeholder. Windows keeps the web view just outside the client area and paints with GDI;
+  Linux lays a Cairo drawing area over the web view in a `GtkOverlay`. Measured on Windows 11: the first pixels of a test page come
+  0.35 s after the program starts instead of 1.5 s; QueryExe's window 1.3 s instead of 4.2 s. Tested by `PlaceholdersTest` (22),
+  seven contract tests in a real window, and pixel checks of what each backend draws (`WindowsPlaceholderTest`, `LinuxPlaceholderTest`).
 
 ### Not yet verified
+- The placeholder on Linux (written and compiled, not run yet), on Windows 10, and how the reveal looks to the eye (checked by
+  sampling screen pixels every 20 ms: no white or dark frame in between, but a single frame could slip through).
 - `jolt-javafx` on Linux with a real GPU, under Wayland (JavaFX runs on XWayland there) and with WebKitGTK's hardware rendering; on
   Windows 10; with several monitors of different scaling; and with a screen reader (the page is not visible to one on Windows).
 - Not supported yet: dragging files into or out of the page, input methods for Asian languages on Linux, Tab leaving the page on Linux.
 
 ### Changed
+- `WindowOptions` has a new record component, `placeholder`. The constructor without it is kept.
 - `WebView2Abi` was generated again with the visual-hosting interfaces added (`ICoreWebView2CompositionController`, `Environment3`,
   `Controller3` and the handlers); the interfaces that were there before are unchanged.
 

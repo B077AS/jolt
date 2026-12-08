@@ -14,6 +14,8 @@ import io.github.b077as.jolt.ResourceOptions;
 import io.github.b077as.jolt.Rpc;
 import io.github.b077as.jolt.RpcException;
 import io.github.b077as.jolt.Permission;
+import io.github.b077as.jolt.Placeholder;
+import io.github.b077as.jolt.internal.ClipboardData;
 import io.github.b077as.jolt.SecurityPolicy;
 import io.github.b077as.jolt.WebWindow;
 import io.github.b077as.jolt.WindowClosedException;
@@ -28,10 +30,12 @@ import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -795,6 +799,155 @@ public abstract class WebWindowContract {
      * A window created hidden and shown later must render its page. requestAnimationFrame only runs while the web view is
      * really being painted, so the page itself is the witness that the web view woke up when the window appeared.
      */
+    // ---- placeholder ----
+
+    /** A small skeleton that stays up until it is revealed. */
+    private static Placeholder skeleton() {
+        return Placeholder.create().withBackgroundColor(0x202020)
+                .withBlock(Placeholder.Block.of(0x404040).left(0).top(0).right(0).height(40))
+                .withBlock(Placeholder.Block.of(0x404040).left(16).top(56).width(120).height(16).radius(6))
+                .withRevealTimeout(Duration.ZERO);
+    }
+
+    private static String state(WebWindow window) {
+        return "placeholder=" + window.isShowingPlaceholder() + " visible=" + window.isVisible();
+    }
+
+    @Test
+    public void aPlaceholderWindowIsOnScreenAtOnceWhileItsPageLoadsAsIfShown() {
+        List<String> seen = new CopyOnWriteArrayList<>();
+        runApp(20, app -> {
+            WebWindow window = app.createWindow(WindowOptions.defaults().withSize(400, 300).withVisible(false).withPlaceholder(skeleton()));
+            seen.add("created " + state(window));
+            window.onMessage(message -> {
+                if (message.startsWith("frame")) {
+                    // animation frames run and the page counts as visible: it is not loading in a hidden window
+                    seen.add(message + " " + state(window));
+                    window.show();
+                    app.dispatch(() -> {
+                        seen.add("shown " + state(window));
+                        window.close();
+                    });
+                }
+            });
+            window.loadHtml("<script>addEventListener('load', () => requestAnimationFrame(() => requestAnimationFrame("
+                    + "() => window.jolt.postMessage('frame ' + document.visibilityState))));</script>");
+        });
+        assertEquals(List.of("created placeholder=true visible=false", "frame visible placeholder=true visible=false",
+                "shown placeholder=false visible=true"), seen);
+    }
+
+    @Test
+    public void thePagesReadyCallRevealsThePlaceholderAndNeverReachesTheApplication() {
+        List<String> messages = new CopyOnWriteArrayList<>();
+        AtomicReference<String> after = new AtomicReference<>("the page never answered");
+        runApp(20, app -> {
+            WebWindow window = app.createWindow(WindowOptions.defaults().withSize(400, 300).withVisible(false).withPlaceholder(skeleton()));
+            window.onMessage(message -> {
+                messages.add(message);
+                if (message.equals("after")) {
+                    after.set(state(window));
+                    window.close();
+                }
+            });
+            window.loadHtml("<script>addEventListener('load', () => { window.jolt.ready(); window.jolt.postMessage('after'); });</script>");
+        });
+        assertEquals("placeholder=false visible=true", after.get());
+        assertEquals(List.of("after"), messages);
+    }
+
+    @Test
+    public void jolt_readyWithoutAPlaceholderChangesNothing() {
+        List<String> messages = new CopyOnWriteArrayList<>();
+        AtomicReference<String> after = new AtomicReference<>("the page never answered");
+        runApp(20, app -> {
+            WebWindow window = app.createWindow(WindowOptions.defaults().withSize(400, 300));
+            window.onMessage(message -> {
+                messages.add(message);
+                after.set(state(window));
+                window.close();
+            });
+            window.loadHtml("<script>addEventListener('load', () => { window.jolt.ready(); window.jolt.postMessage('after'); });</script>");
+        });
+        assertEquals("placeholder=false visible=true", after.get());
+        assertEquals(List.of("after"), messages);
+    }
+
+    @Test
+    public void aPlaceholderGivesWayToThePageWhenItsRevealTimeoutRunsOut() {
+        AtomicReference<String> result = new AtomicReference<>("never revealed");
+        runApp(20, app -> {
+            WebWindow window = app.createWindow(WindowOptions.defaults().withSize(400, 300).withVisible(false)
+                    .withPlaceholder(skeleton().withRevealTimeout(Duration.ofMillis(300))));
+            long start = System.nanoTime();
+            eventually(window::isVisible, 10_000).thenAccept(revealed -> app.dispatch(() -> {
+                long millis = (System.nanoTime() - start) / 1_000_000;
+                result.set(revealed + " " + state(window) + (millis >= 250 ? "" : " too early: " + millis + " ms"));
+                window.close();
+            }));
+            window.loadHtml("<p>This page never says it is ready.</p>");
+        });
+        assertEquals("true placeholder=false visible=true", result.get());
+    }
+
+    @Test
+    public void aWindowCreatedVisibleIgnoresItsPlaceholder() {
+        AtomicReference<String> result = new AtomicReference<>("not run");
+        runApp(20, app -> {
+            WebWindow window = app.createWindow(WindowOptions.defaults().withSize(400, 300).withVisible(true).withPlaceholder(skeleton()));
+            result.set(state(window));
+            window.close();
+        });
+        assertEquals("placeholder=false visible=true", result.get());
+    }
+
+    @Test
+    public void aPlaceholderWindowHiddenMeanwhileIsShownWithItsPageByShow() {
+        List<String> seen = new CopyOnWriteArrayList<>();
+        runApp(20, app -> {
+            WebWindow window = app.createWindow(WindowOptions.defaults().withSize(400, 300).withVisible(false).withPlaceholder(skeleton()));
+            window.hide();
+            app.dispatch(() -> {
+                seen.add("hidden " + state(window));
+                window.show();
+                app.dispatch(() -> {
+                    seen.add("shown " + state(window));
+                    window.close();
+                });
+            });
+        });
+        assertEquals(List.of("hidden placeholder=false visible=false", "shown placeholder=false visible=true"), seen);
+    }
+
+    @Test
+    public void aPlaceholderWithEveryFeaturePulsesForAWhileThenShowsThePage() {
+        byte[] rgba = new byte[64 * 64 * 4];
+        for (int i = 0; i < rgba.length; i += 4) {
+            rgba[i] = (byte) 0xE0;
+            rgba[i + 1] = (byte) 0x40;
+            rgba[i + 2] = (byte) 0x40;
+            rgba[i + 3] = (byte) (i % 256); // see-through in places
+        }
+        byte[] logo = ClipboardData.encodePng(new ClipboardData.Image(64, 64, rgba));
+        AtomicReference<String> result = new AtomicReference<>("not revealed");
+        runApp(20, app -> {
+            Placeholder full = skeleton().withPulse(true).withBusyCursor(true).withImage(logo, Placeholder.ImageFit.CENTER, 2)
+                    .withBlock(Placeholder.Block.of(0x505050).right(16).bottom(16).width(80).height(24).radius(12));
+            WebWindow window = app.createWindow(WindowOptions.defaults().withSize(400, 300).withVisible(false).withFrameless(true)
+                    .withMaximized(true).withPlaceholder(full));
+            window.loadHtml("<p>page</p>");
+            CompletableFuture.delayedExecutor(800, TimeUnit.MILLISECONDS).execute(() -> app.dispatch(() -> {
+                String before = state(window);
+                window.show();
+                app.dispatch(() -> {
+                    result.set(before + " then " + state(window));
+                    window.close();
+                });
+            }));
+        });
+        assertEquals("placeholder=true visible=false then placeholder=false visible=true", result.get());
+    }
+
     @Test
     public void aWindowCreatedHiddenRendersItsPageOnceShown() {
         CompletableFuture<String> frame = new CompletableFuture<>();
