@@ -30,6 +30,9 @@ public final class FxTestSupport {
         }
         Platform.setImplicitExit(false);
         started = true;
+        // JavaFX queues more start-up work (loading the default stylesheet) behind the start-up callback. A test that touches
+        // JavaFX classes on its own thread meanwhile can deadlock with it in class initialisation, so wait until that work is done.
+        fx(() -> null);
     }
 
     /** Runs {@code task} on the JavaFX Application Thread and returns what it returns. */

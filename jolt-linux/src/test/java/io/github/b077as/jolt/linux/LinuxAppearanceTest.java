@@ -8,10 +8,19 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledOnOs;
 import org.junit.jupiter.api.condition.OS;
 
+import io.github.b077as.jolt.internal.ffi.Native;
+
+import java.lang.foreign.Arena;
+import java.lang.foreign.FunctionDescriptor;
+import java.lang.foreign.MemorySegment;
+import java.lang.foreign.SymbolLookup;
+import java.lang.invoke.MethodHandle;
 import java.util.concurrent.CompletableFuture;
 import java.util.function.Consumer;
 import java.util.function.Function;
 
+import static java.lang.foreign.ValueLayout.ADDRESS;
+import static java.lang.foreign.ValueLayout.JAVA_INT;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -122,7 +131,9 @@ class LinuxAppearanceTest {
             act.accept(window);
             window.eval("1").thenCompose(a -> window.eval("2")).thenCompose(a -> window.eval("3")).thenRun(() -> app.dispatch(() -> {
                 try {
-                    result.complete(Gtk.windowGeometry(window.nativeWindow()));
+                    int[] g = Gtk.windowGeometry(window.nativeWindow());
+                    int[] area = workArea(window.nativeWindow());
+                    result.complete(new int[] {g[0], g[1], g[2], g[3], g[4], g[5], area[0], area[1], area[2], area[3]});
                 } catch (Throwable t) {
                     result.completeExceptionally(t);
                 }
@@ -133,15 +144,34 @@ class LinuxAppearanceTest {
         return result.getNow(null);
     }
 
-    @Test
-    void aNewWindowIsCenteredOnTheScreenUnderX11() {
+private static final SymbolLookup GTK3 = SymbolLookup.libraryLookup("libgtk-3.so.0", Arena.global());
+private static final MethodHandle WIDGET_GET_WINDOW = Native.downcall(GTK3, "gtk_widget_get_window", FunctionDescriptor.of(ADDRESS, ADDRESS));
+private static final MethodHandle DISPLAY_GET_DEFAULT = Native.downcall(GTK3, "gdk_display_get_default", FunctionDescriptor.of(ADDRESS));
+private static final MethodHandle MONITOR_AT_WINDOW = Native.downcall(GTK3, "gdk_display_get_monitor_at_window",
+        FunctionDescriptor.of(ADDRESS, ADDRESS, ADDRESS));
+private static final MethodHandle MONITOR_GET_WORKAREA = Native.downcall(GTK3, "gdk_monitor_get_workarea", FunctionDescriptor.ofVoid(ADDRESS, ADDRESS));
+
+/** {@code x, y, width, height} of the work area of the monitor the window is on. UI thread. */
+private static int[] workArea(MemorySegment window) throws Throwable {
+    MemorySegment monitor = (MemorySegment) MONITOR_AT_WINDOW.invoke((MemorySegment) DISPLAY_GET_DEFAULT.invoke(),
+            (MemorySegment) WIDGET_GET_WINDOW.invoke(window));
+    try (Arena arena = Arena.ofConfined()) {
+        MemorySegment rect = arena.allocate(JAVA_INT, 4); // GdkRectangle
+        MONITOR_GET_WORKAREA.invoke(monitor, rect);
+        return new int[] {rect.getAtIndex(JAVA_INT, 0), rect.getAtIndex(JAVA_INT, 1), rect.getAtIndex(JAVA_INT, 2), rect.getAtIndex(JAVA_INT, 3)};
+    }
+}
+
+@Test
+void aNewWindowIsCenteredOnTheScreenUnderX11() {
         org.junit.jupiter.api.Assumptions.assumeTrue("x11".equalsIgnoreCase(System.getenv("GDK_BACKEND")),
                 "window positions can only be read and chosen under X11");
         int[] g = geometryOnScreen(WindowOptions.defaults().withSize(700, 500));
-        int expectedX = (g[4] - g[2]) / 2;
-        int expectedY = (g[5] - g[3]) / 2;
-        assertTrue(Math.abs(g[0] - expectedX) <= 2, "x " + g[0] + " but the centre of a " + g[4] + " wide screen is " + expectedX);
-        assertTrue(Math.abs(g[1] - expectedY) <= 2, "y " + g[1] + " but the centre of a " + g[5] + " high screen is " + expectedY);
+        // GTK centres in the monitor's work area: the screen less the desktop's panels (the whole screen under Xvfb)
+        int expectedX = g[6] + (g[8] - g[2]) / 2;
+        int expectedY = g[7] + (g[9] - g[3]) / 2;
+        assertTrue(Math.abs(g[0] - expectedX) <= 2, "x " + g[0] + " but the centre of a " + g[8] + " wide work area is " + expectedX);
+        assertTrue(Math.abs(g[1] - expectedY) <= 2, "y " + g[1] + " but the centre of a " + g[9] + " high work area is " + expectedY);
     }
 
     @Test

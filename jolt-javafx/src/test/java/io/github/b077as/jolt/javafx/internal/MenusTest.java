@@ -48,6 +48,10 @@ class MenusTest {
 
     @Test
     void aMenuKeepsItsEntriesStatesAndActions() {
+        io.github.b077as.jolt.javafx.FxTestSupport.fx(MenusTest::aMenuKeepsItsEntriesStatesAndActionsOnTheFxThread);
+    }
+
+    private static void aMenuKeepsItsEntriesStatesAndActionsOnTheFxThread() {
         List<String> log = new ArrayList<>();
         AtomicBoolean checked = new AtomicBoolean();
         Menu menu = Menu.of(

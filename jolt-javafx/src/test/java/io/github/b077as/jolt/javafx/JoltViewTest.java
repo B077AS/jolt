@@ -398,6 +398,13 @@ class JoltViewTest {
         int mixed = snapshot.getPixelReader().getArgb(100 + 30, 30);
         assertEquals(0xFF0000FF, behind, "where the page is transparent the blue behind it shows");
         assertTrue(((mixed >> 8) & 0xFF) > 0x60 && (mixed & 0xFF) > 0x60, "half green over blue: " + Integer.toHexString(mixed));
+
+        // what goes away leaves nothing behind: nothing paints under the page, so a stale pixel would stay
+        view.page().eval("document.querySelector('div').remove(); requestAnimationFrame(() => requestAnimationFrame(() => jolt.postMessage('removed')))");
+        next("removed");
+        Thread.sleep(500);
+        int cleared = fx(() -> root.getScene().snapshot(null)).getPixelReader().getArgb(100 + 30, 30);
+        assertEquals(0xFF0000FF, cleared, "where the removed square was the blue shows again");
     }
 
     @Test

@@ -63,6 +63,7 @@ final class GtkEmbed {
     private static final MethodHandle WIDGET_SET_SIZE_REQUEST = gtk("gtk_widget_set_size_request", FunctionDescriptor.ofVoid(ADDRESS, JAVA_INT, JAVA_INT));
     private static final MethodHandle WIDGET_QUEUE_DRAW = gtk("gtk_widget_queue_draw", FunctionDescriptor.ofVoid(ADDRESS));
     private static final MethodHandle WIDGET_SET_VISUAL = gtk("gtk_widget_set_visual", FunctionDescriptor.ofVoid(ADDRESS, ADDRESS));
+    private static final MethodHandle WIDGET_SET_APP_PAINTABLE = gtk("gtk_widget_set_app_paintable", FunctionDescriptor.ofVoid(ADDRESS, JAVA_INT));
     private static final MethodHandle WIDGET_GET_WINDOW = gtk("gtk_widget_get_window", FunctionDescriptor.of(ADDRESS, ADDRESS));
     private static final MethodHandle WIDGET_GRAB_FOCUS = gtk("gtk_widget_grab_focus", FunctionDescriptor.ofVoid(ADDRESS));
     private static final MethodHandle WIDGET_SEND_FOCUS_CHANGE = gtk("gtk_widget_send_focus_change", FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS));
@@ -133,6 +134,9 @@ final class GtkEmbed {
         if (!visual.equals(MemorySegment.NULL)) {
             call(WIDGET_SET_VISUAL, window, visual); // before it is realized: otherwise the surface has no alpha
         }
+        // GtkWindow paints the theme's window background under its child unless the application paints it; the web view
+        // paints every pixel itself, and where a transparent page leaves it see-through the theme's colour must not show
+        call(WIDGET_SET_APP_PAINTABLE, window, 1);
         return window;
     }
 

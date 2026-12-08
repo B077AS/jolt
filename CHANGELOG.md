@@ -43,11 +43,26 @@ The latest version is the one on [Maven Central](https://central.sonatype.com/ar
   0.35 s after the program starts instead of 1.5 s; QueryExe's window 1.3 s instead of 4.2 s. Tested by `PlaceholdersTest` (22),
   seven contract tests in a real window, and pixel checks of what each backend draws (`WindowsPlaceholderTest`, `LinuxPlaceholderTest`).
 
+### Fixed
+- **Frameless windows on KDE Plasma under Wayland** had a title bar and border from KWin: GTK only tells the compositor that a
+  window draws its own decorations when GTK draws a title bar itself. Jolt now says so for frameless windows on Wayland. Checked
+  with screenshots on Plasma 6.7 (Wayland and X11); GNOME, which never adds server-side decorations, is not affected.
+- **`jolt-javafx` on Linux: a transparent page showed the GTK theme's window colour** instead of what is behind the view (the
+  off-screen window painted its theme background under the web view; with a dark theme the page sat on dark grey).
+
+### Tested on Linux since
+On a real desktop (Kali, KDE Plasma 6.7, GTK 3.24.52, WebKitGTK 2.52.6, one 1920x1080 monitor at 100%), under Wayland and X11: the whole
+`jolt-linux` suite (219 tests, including the seven placeholder contract tests), and `jolt-javafx` (20 tests; JavaFX runs on XWayland).
+The placeholder was also checked by screenshots on both: blocks, rounded corners, the pulse animating, frameless, and the page in
+its place after `show()`.
+
 ### Not yet verified
-- The placeholder on Linux (written and compiled, not run yet), on Windows 10, and how the reveal looks to the eye (checked by
-  sampling screen pixels every 20 ms: no white or dark frame in between, but a single frame could slip through).
-- `jolt-javafx` on Linux with a real GPU, under Wayland (JavaFX runs on XWayland there) and with WebKitGTK's hardware rendering; on
-  Windows 10; with several monitors of different scaling; and with a screen reader (the page is not visible to one on Windows).
+- The placeholder on Windows 10, and how the reveal looks to the eye (checked by sampling screen pixels every 20 ms on Windows: no
+  white or dark frame in between, but a single frame could slip through); on Linux the busy cursor and dragging a frameless window
+  by its placeholder were not tried.
+- `jolt-javafx` on Linux with several monitors or fractional scaling, and whether WebKitGTK renders on the GPU there; on Windows 10;
+  with a screen reader (the page is not visible to one on Windows). `JoltViewTest.aSelectionDragThatLeavesTheViewAndComesBack...`
+  failed once in about ten runs on the Linux desktop (not reproduced; possibly the real pointer resting over the test window).
 - Not supported yet: dragging files into or out of the page, input methods for Asian languages on Linux, Tab leaving the page on Linux.
 
 ### Changed
