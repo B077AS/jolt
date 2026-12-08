@@ -6,7 +6,7 @@ this file says when they do.
 
 The latest version is the one on [Maven Central](https://central.sonatype.com/artifact/io.github.b077as/jolt-core).
 
-## Unreleased
+## 0.5.3 - 2026-12-08
 
 ### Added
 - **`jolt-javafx`: a web page as a JavaFX node.** `JoltView` is a `Region`; `view.page()` is a `WebWindow`, so `loadResources` with a `Router`,
