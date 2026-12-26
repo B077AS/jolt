@@ -42,6 +42,7 @@
     <module>jolt-credentials</module>
     <module>jolt-javafx</module>
     <module>jolt-spring-boot-starter</module>
+    <module>jolt-docs</module>
   </modules>
 
   <properties>
