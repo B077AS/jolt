@@ -1533,6 +1533,12 @@ public CompletableFuture<String> eval(String script) {
         int command = maximizeOnFirstShow ? Win32.SW_SHOWMAXIMIZED : Win32.SW_SHOW;
         maximizeOnFirstShow = false;
         Win32.showWindow(hwnd, command);
+        if (!Win32.isWindowVisible(hwnd)) {
+            // The process was started with a "hidden" show command (STARTUPINFO, as a launcher hiding java.exe's console sets
+            // it) and Windows applied that to the first ShowWindow call of the process instead of ours. It does so only once,
+            // so ask again. A start minimized or maximized (a shortcut's "Run" setting) leaves the window visible and is kept.
+            Win32.showWindow(hwnd, command);
+        }
         Win32.bringToFront(hwnd); // otherwise a click elsewhere during startup leaves the window hidden behind others
         Win32.updateWindow(hwnd);
         // WM_SHOWWINDOW arrives before the window has its final position and size (maximizing changes both), so tell the web
