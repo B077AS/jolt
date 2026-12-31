@@ -1,5 +1,6 @@
 package io.github.b077as.jolt.linux;
 
+import io.github.b077as.jolt.WebWindow;
 import io.github.b077as.jolt.Application;
 import io.github.b077as.jolt.CloseBehavior;
 import io.github.b077as.jolt.TrayMenu;
@@ -37,6 +38,21 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
 class LinuxShellTest {
 
     private static final Path REGISTERED = Path.of(System.getenv().getOrDefault("MOCK_SNI_LOG", "/tmp/sni-registered.log"));
+
+    @Test
+    void minimizingAHiddenWindowPutsItOnScreenMinimized() {
+        CompletableFuture<Boolean> result = new CompletableFuture<>();
+        WebWindowContract.runApp(30, app -> {
+            WebWindow window = app.createWindow(WindowOptions.defaults().withSize(300, 200).withVisible(false));
+            window.minimize();
+            // without a window manager (Xvfb) it cannot be iconified, but it must not stay invisible
+            WebWindowContract.eventually(window::isVisible, 5000).thenAccept(visible -> {
+                result.complete(visible);
+                window.close();
+            });
+        });
+        assertEquals(true, result.getNow(null));
+    }
 
     @Test
     void theCloseButtonOnlyHidesAWindowWhoseCloseBehaviorIsHideAndFocusBringsItBack() {

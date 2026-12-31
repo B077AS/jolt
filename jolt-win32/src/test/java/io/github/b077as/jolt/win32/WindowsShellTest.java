@@ -104,6 +104,30 @@ class WindowsShellTest {
         assertEquals("true,true", result.getNow(null));
     }
 
+    @Test
+    void aHiddenWindowCanStartMinimizedAndComesBackMaximizedAndPainted() {
+        CompletableFuture<String> result = new CompletableFuture<>();
+        WebWindowContract.runApp(30, app -> {
+            WindowsWindow window = (WindowsWindow) app.createWindow(
+                    WindowOptions.defaults().withSize(300, 200).withMaximized(true).withVisible(false));
+            window.minimize();
+            StringBuilder seen = new StringBuilder();
+            window.onMessage(message -> {
+                if (message.equals("loaded")) {
+                    seen.append(window.isMinimized()).append(',').append(window.isVisible());
+                    window.focus();
+                    // a frame is only drawn by a web view that knows it is on screen
+                    window.eval("requestAnimationFrame(() => jolt.postMessage('painted'))");
+                } else {
+                    result.complete(seen + "," + window.isMaximized() + "," + message);
+                    window.close();
+                }
+            });
+            window.loadHtml("<body>here<script>onload = () => jolt.postMessage('loaded')</script></body>");
+        });
+        assertEquals("true,true,true,painted", result.getNow(null));
+    }
+
     /** The real window style: no sizing border and no maximize box, and Maximize/Size from the system menu are refused. */
     @Test
     void aWindowThatIsNotResizableHasNoSizingFrameAndRefusesSystemMaximizeAndSize() {
