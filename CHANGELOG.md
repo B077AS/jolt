@@ -6,6 +6,12 @@ this file says when they do.
 
 The latest version is the one on [Maven Central](https://central.sonatype.com/artifact/io.github.b077as/jolt-core).
 
+## Unreleased
+
+### Fixed
+- **`jolt-credentials` on Linux without libsecret** threw `ExceptionInInitializerError` (and `NoClassDefFoundError` on later tries) from
+  `CredentialStore.open` instead of `CredentialStoreUnavailableException`, so an application could not fall back.
+
 ## 0.5.3 - 2026-12-08
 
 ### Added

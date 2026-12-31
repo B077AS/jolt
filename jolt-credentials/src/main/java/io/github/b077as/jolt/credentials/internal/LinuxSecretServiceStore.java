@@ -56,7 +56,18 @@ public final class LinuxSecretServiceStore implements CredentialStore {
 
     /** The native functions, bound once. Kept apart so that merely loading this class on another OS touches no library. */
     private static final class Api {
-        private static final Api INSTANCE = load();
+        private static Api instance;
+
+        /**
+         * Binds on first use. Not done in a static initializer: the JVM would wrap the
+         * {@link CredentialStoreUnavailableException} in an {@link ExceptionInInitializerError}.
+         */
+        static synchronized Api get() {
+            if (instance == null) {
+                instance = load();
+            }
+            return instance;
+        }
 
         final MethodHandle store;
         final MethodHandle lookup;
@@ -124,7 +135,7 @@ public final class LinuxSecretServiceStore implements CredentialStore {
             throw new CredentialStoreUnavailableException("Secret Service support needs a 64-bit system");
         }
         this.service = service;
-        this.api = Api.INSTANCE;
+        this.api = Api.get();
         try (Arena arena = Arena.ofConfined()) {
             // An error means no Secret Service answered. A NULL without an error means it answered but has no default
             // keyring (a service can run with none, and then every store fails): not usable either.
