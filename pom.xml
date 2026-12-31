@@ -41,6 +41,7 @@
     <module>jolt-linux</module>
     <module>jolt-credentials</module>
     <module>jolt-javafx</module>
+    <module>jolt-mcp</module>
     <module>jolt-spring-boot-starter</module>
     <module>jolt-docs</module>
   </modules>
@@ -49,6 +50,7 @@
     <maven.compiler.release>25</maven.compiler.release>
     <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
     <junit.version>5.12.2</junit.version>
+    <mcp.sdk.version>2.2.1</mcp.sdk.version>
   </properties>
 
   <dependencyManagement>
@@ -88,6 +90,11 @@
       <dependency>
         <groupId>io.github.b077as</groupId>
         <artifactId>jolt-spring-boot-starter</artifactId>
+        <version>${project.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>io.github.b077as</groupId>
+        <artifactId>jolt-mcp</artifactId>
         <version>${project.version}</version>
       </dependency>
       <dependency>
