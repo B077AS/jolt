@@ -6,6 +6,13 @@ this file says when they do.
 
 The latest version is the one on [Maven Central](https://central.sonatype.com/artifact/io.github.b077as/jolt-core).
 
+## 0.6.1 - 2026-12-31
+
+### Added
+- **`jolt-mcp`: an agent no longer has to open your app to list its tools.** While it listens, `McpEndpoint` leaves a description of itself next
+  to the socket (`<socket>.mcp`). With `"protocol": "mcp"` in jpack's bridge settings (jpack 0.2.1), the bridge answers an agent from it while the
+  app is closed and starts the app for a tool call only. Declare your tools before you start listening.
+
 ## 0.6.0 - 2026-12-31
 
 ### Added

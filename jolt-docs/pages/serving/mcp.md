@@ -52,13 +52,14 @@ mcp.setEnabled(settings.agentsAllowed());   // nothing listens until this is tru
 Agents start a program and speak to it over standard input and output. Your app is already running (or should be started only when allowed), so
 that program is a small **bridge** which passes bytes to the app's socket.
 
-With [jpack](https://github.com/B077AS/jpack) 0.2.0 or later your installed app is that bridge. Add this to `src/jpack/jpack.json`:
+With [jpack](https://github.com/B077AS/jpack) 0.2.1 or later your installed app is that bridge. Add this to `src/jpack/jpack.json`:
 
 ```json jpack.json
-{ "bridge": { "command": "mcp", "args": ["--agent-start"] } }
+{ "bridge": { "command": "mcp", "args": ["--agent-start"], "protocol": "mcp" } }
 ```
 
-`MyApp.exe mcp` then connects to the running app, or starts it with `--agent-start` first. Handle that argument: start minimised, or, while the user
+`MyApp.exe mcp` then connects to the running app. While the app is closed the bridge lists your tools from a file Jolt leaves next to the socket,
+and starts the app with `--agent-start` only when a tool is called, so an agent that is merely starting up opens nothing. Handle that argument: start minimised, or, while the user
 has agents switched off, call `setEnabled(false)` and exit. The command to show your user is `Jpack.bridgeCommand()`:
 
 ```bash

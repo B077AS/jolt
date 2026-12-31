@@ -195,6 +195,32 @@ class McpEndpointTest {
     }
 
     @Test
+    void whatItAnswersIsAlsoLeftNextToTheSocketForTheTimeItIsClosed() throws Exception {
+        Path socket = folder.resolve("d.sock");
+        McpEndpoint described = McpEndpoint.create(McpOptions.of("Notes", "1.0", socket).withInstructions("Ask first."));
+        described.tool("find_notes", Find.class, (call, p) -> List.of()).description("Finds notes by title").readOnly();
+        described.start();
+        Map<?, ?> answered;
+        Map<?, ?> listed;
+        try (Wire wire = new Wire(socket)) {
+            wire.send(1, "initialize", Map.of("protocolVersion", "2025-11-25", "capabilities", Map.of(),
+                    "clientInfo", Map.of("name", "test-agent", "version", "1")));
+            answered = (Map<?, ?>) wire.next().get("result");
+            wire.send(null, "notifications/initialized", Map.of());
+            wire.send(2, "tools/list", Map.of());
+            listed = (Map<?, ?>) wire.next().get("result");
+        }
+        described.close();
+
+        Map<?, ?> left = (Map<?, ?>) BasicJson.parse(Files.readString(Path.of(socket + ".mcp")));
+        Map<Object, Object> initialize = new java.util.HashMap<>((Map<?, ?>) left.get("initialize"));
+        initialize.put("protocolVersion", "2025-11-25");
+        assertEquals(answered, initialize);
+        assertEquals(listed, left.get("tools"));
+        assertEquals(Connection.PROTOCOL_VERSIONS, left.get("protocolVersions"));
+    }
+
+    @Test
     void introducesItselfAndListsItsTools() throws Exception {
         try (Wire wire = new Wire(endpoint.options().socket())) {
             wire.send(0, "initialize", Map.of("protocolVersion", "2025-11-25", "capabilities", Map.of(),
