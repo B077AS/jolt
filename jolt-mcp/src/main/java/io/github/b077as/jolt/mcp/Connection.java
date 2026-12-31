@@ -33,6 +33,8 @@ import java.util.concurrent.atomic.AtomicLong;
 final class Connection implements McpServerTransportProvider, McpServerTransport {
 
     static final String CALL = "jolt.call";
+    /** What the SDK speaks; named here because the description for a closed application needs it without a connection. */
+    static final java.util.List<String> PROTOCOL_VERSIONS = java.util.List.of("2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25");
 
     private static final System.Logger LOG = System.getLogger("io.github.b077as.jolt.mcp");
     /** Answers a client has not read yet; more means it stopped reading. */
@@ -365,7 +367,7 @@ final class Connection implements McpServerTransportProvider, McpServerTransport
 
     @Override
     public java.util.List<String> protocolVersions() {
-        return McpServerTransport.super.protocolVersions();
+        return PROTOCOL_VERSIONS;
     }
 
     @Override

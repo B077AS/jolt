@@ -21,6 +21,7 @@ import java.nio.channels.ServerSocketChannel;
 import java.nio.channels.SocketChannel;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.nio.file.attribute.PosixFilePermissions;
 import java.time.Duration;
 import java.time.Instant;
@@ -57,6 +58,10 @@ import java.util.regex.Pattern;
  *
  * <p>Nothing listens until {@link #start()} or {@code setEnabled(true)}. Only programs of the same user can open the socket;
  * any of them can, so this is no protection against other software the user runs. All methods may be called from any thread.
+ *
+ * <p>While it listens it leaves a description of itself next to the socket ({@code <socket>.mcp}: the protocol versions, the
+ * {@code initialize} result and the tools), which stays behind when the application ends. jpack's bridge answers an agent from
+ * it while the application is closed, so that only a tool call has to start it.
  */
 public final class McpEndpoint implements AutoCloseable {
 
@@ -117,6 +122,47 @@ public final class McpEndpoint implements AutoCloseable {
     }
 
     /**
+     * Writes {@code <socket>.mcp}. A tool is declared before what is said about it (its description, whether it only reads),
+     * so this belongs to the moment listening starts, not to {@link #tool}.
+     */
+    private void writeDescription(Path socket) {
+        Map<String, Object> initialize = new LinkedHashMap<>();
+        initialize.put("capabilities", capabilities());
+        initialize.put("serverInfo", serverInfo());
+        if (!options.instructions().isEmpty()) {
+            initialize.put("instructions", options.instructions());
+        }
+        Map<String, Object> description = new LinkedHashMap<>();
+        description.put("protocolVersions", Connection.PROTOCOL_VERSIONS);
+        description.put("initialize", initialize);
+        description.put("tools", McpSchema.ListToolsResult.builder(declared().stream().map(McpEndpoint::declaration).toList()).build());
+        Path file = socket.resolveSibling(socket.getFileName() + ".mcp");
+        Path written = socket.resolveSibling(socket.getFileName() + ".mcp.new");
+        try {
+            Files.writeString(written, json().writeValueAsString(description));
+            Files.move(written, file, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+        } catch (IOException e) {
+            // agents still connect to the running application; they only cannot list its tools while it is closed
+            LOG.log(System.Logger.Level.WARNING, "could not describe the tools for the time the application is closed", e);
+        }
+    }
+
+    private List<McpTool> declared() {
+        synchronized (tools) {
+            return new ArrayList<>(tools.values());
+        }
+    }
+
+    private McpSchema.Implementation serverInfo() {
+        return McpSchema.Implementation.builder(options.name(), options.version()).build();
+    }
+
+    private static McpSchema.ServerCapabilities capabilities() {
+        // the SDK adds "logging" to what a server says when it is left out: named, so that the description says it too
+        return McpSchema.ServerCapabilities.builder().logging().tools(false).build();
+    }
+
+    /**
      * What the user chose: {@link #start()}, or {@link #stop()} and a note next to the socket ({@code <socket>.off}) that
      * agents are turned away. jpack's bridge reads that note and does not start an application that would only refuse.
      */
@@ -141,7 +187,7 @@ public final class McpEndpoint implements AutoCloseable {
     }
 
     /**
-     * Starts listening; does nothing if it already is.
+     * Starts listening; does nothing if it already is. Declare the tools first: they are described as they are now.
      *
      * @throws UncheckedIOException if the socket cannot be made, or another running program listens on it
      */
@@ -172,6 +218,7 @@ public final class McpEndpoint implements AutoCloseable {
         } catch (IOException e) {
             throw new UncheckedIOException("cannot listen for agents: " + e.getMessage(), e);
         }
+        writeDescription(socket);
         ScheduledThreadPoolExecutor timeouts = new ScheduledThreadPoolExecutor(1,
                 Thread.ofPlatform().daemon().name("jolt-mcp-timeouts").factory());
         timeouts.setRemoveOnCancelPolicy(true);
@@ -315,8 +362,8 @@ public final class McpEndpoint implements AutoCloseable {
 
     McpSyncServer newServer(Connection connection) {
         var builder = McpServer.sync(connection)
-                .serverInfo(options.name(), options.version())
-                .capabilities(McpSchema.ServerCapabilities.builder().tools(false).build())
+                .serverInfo(serverInfo())
+                .capabilities(capabilities())
                 .jsonMapper(json())
                 .jsonSchemaValidator(new NoSchemaValidator())
                 .validateToolInputs(false)
@@ -324,11 +371,7 @@ public final class McpEndpoint implements AutoCloseable {
         if (!options.instructions().isEmpty()) {
             builder.instructions(options.instructions());
         }
-        List<McpTool> declared;
-        synchronized (tools) {
-            declared = new ArrayList<>(tools.values());
-        }
-        for (McpTool tool : declared) {
+        for (McpTool tool : declared()) {
             builder.toolCall(declaration(tool), (exchange, request) -> invoke(connection, tool, exchange, request));
         }
         return builder.build();
