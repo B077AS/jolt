@@ -653,6 +653,14 @@ final class LinuxWindow implements WebWindow, NativeResourceHost, NativeDialogHo
         app.dispatch(() -> {
             if (!destroyed) {
                 Gtk.windowIconify(window);
+                if (!visible) {
+                    // never shown, or hidden: it has to be shown to be on the taskbar, already minimized
+                    Gtk.widgetShow(window);
+                    shown = true;
+                    visible = true;
+                    maximizeWhenShown = false;
+                    fullscreenWhenShown = false;
+                }
                 if (DesktopEntry.onWayland()) {
                     // xdg-shell never tells a client that its window was minimized, so GDK sends no ICONIFIED state;
                     // the focus event on restore (onFocusedChanged) takes it back

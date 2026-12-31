@@ -466,7 +466,11 @@ public interface WebWindow {
 
     void hide();
 
-    /** Minimizes the window to the taskbar (or dock); {@link #focus()} or {@link #restore()} brings it back. */
+    /**
+     * Minimizes the window to the taskbar (or dock); {@link #focus()} or {@link #restore()} brings it back. A window that is
+     * hidden, such as one created with {@code withVisible(false)}, appears there minimized without taking the focus; one that
+     * was to be maximized still is when restored. Needs a window manager on X11, and Wayland compositors may ignore it.
+     */
     void minimize();
 
     /** Whether the window is minimized. Can be called from any thread. */

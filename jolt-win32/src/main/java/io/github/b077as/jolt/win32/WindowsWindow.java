@@ -459,9 +459,18 @@ public CompletableFuture<String> eval(String script) {
     @Override
     public void minimize() {
         app.dispatch(() -> {
-            if (!destroyed) {
-                Win32.showWindow(hwnd, Win32.SW_MINIMIZE);
+            if (destroyed) {
+                return;
             }
+            if (Win32.isWindowVisible(hwnd)) {
+                Win32.showWindow(hwnd, Win32.SW_MINIMIZE);
+                return;
+            }
+            // Never shown, or hidden: it appears on the taskbar only, without taking the focus, and keeps what it was to be
+            // when restored.
+            boolean maximized = maximizeOnFirstShow;
+            maximizeOnFirstShow = false;
+            Win32.showMinimized(hwnd, maximized);
         });
     }
 

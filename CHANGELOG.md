@@ -1,14 +1,22 @@
 # Changelog
 
-All published versions of Jolt, newest first. Every module (`jolt-core`, `jolt-win32`, `jolt-linux`, `jolt-credentials`, `jolt-javafx`, `jolt-spring-boot-starter`) is
+All published versions of Jolt, newest first. Every module (`jolt-core`, `jolt-win32`, `jolt-linux`, `jolt-credentials`, `jolt-javafx`, `jolt-spring-boot-starter`, `jolt-mcp`) is
 released with the same version number. Jolt is early software (version 0.x): APIs can still change between versions, and
 this file says when they do.
 
 The latest version is the one on [Maven Central](https://central.sonatype.com/artifact/io.github.b077as/jolt-core).
 
-## Unreleased
+## 0.6.0 - 2026-12-31
+
+### Added
+- **`jolt-mcp`: let AI agents use your app** through the Model Context Protocol, on the official MCP Java SDK. `McpEndpoint` declares tools whose
+  arguments are records (`@Describe`, `@Nullable`/`Optional`), checks what an agent sends, runs each call on a virtual thread with a timeout and
+  cancellation, sends only `McpToolException` messages back, and serves the running app over a Unix domain socket that `McpBridge` (or jpack's
+  bridge mode) connects an agent to. Off until switched on; reports who is connected and what was called.
 
 ### Fixed
+- **`WebWindow.minimize()` on a window that was never shown** now puts it on the taskbar minimized without taking the focus. On Windows it came
+  back un-maximized when restored; on Linux it stayed invisible.
 - **`jolt-credentials` on Linux without libsecret** threw `ExceptionInInitializerError` (and `NoClassDefFoundError` on later tries) from
   `CredentialStore.open` instead of `CredentialStoreUnavailableException`, so an application could not fall back.
 

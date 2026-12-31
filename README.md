@@ -73,7 +73,7 @@ Add the API and both backends; each one only activates on its own OS.
 ```xml
 <properties>
   <maven.compiler.release>25</maven.compiler.release>
-  <jolt.version>0.5.3</jolt.version>
+  <jolt.version>0.6.0</jolt.version>
 </properties>
 
 <dependencies>
@@ -98,9 +98,9 @@ Add the API and both backends; each one only activates on its own OS.
 Gradle:
 
 ```kotlin
-implementation("io.github.b077as:jolt-core:0.5.3")
-implementation("io.github.b077as:jolt-win32:0.5.3")
-implementation("io.github.b077as:jolt-linux:0.5.3")
+implementation("io.github.b077as:jolt-core:0.6.0")
+implementation("io.github.b077as:jolt-win32:0.6.0")
+implementation("io.github.b077as:jolt-linux:0.6.0")
 ```
 
 Run Java with `--enable-native-access=ALL-UNNAMED`, or put `Enable-Native-Access: ALL-UNNAMED` in your jar manifest
@@ -174,6 +174,7 @@ annotated controllers and generated TypeScript types (`rpc.writeTypeScript`).
 | Show progress and buttons on the taskbar, print to PDF | `setTaskbarProgress`, `setTaskbarButtons`, `printToPdf` |
 | Know when a page fails or crashes, ask before closing, save on shutdown, handle downloads | `onLoadFailed`, `onCrash`, `onCloseRequest`, `askPageToClose`, `app.onSessionEnd`, `onDownload` |
 | Use Spring Boot | `jolt-spring-boot-starter`, `JoltSpringApplication.run` |
+| Let AI agents use the running app | [below](#ai-agents-jolt-mcp) |
 | Show a web page inside a JavaFX window, with JavaFX menus and modals over it | [below](#a-web-page-inside-a-javafx-window-jolt-javafx) |
 | Package the app, or make installs update themselves | `jpackage`, or [jpack](https://github.com/B077AS/jpack) |
 | Keep passwords and tokens in the OS keystore | [below](#saving-passwords-and-tokens-jolt-credentials) |
@@ -243,6 +244,24 @@ Add `io.github.b077as:jolt-javafx:${jolt.version}`; it brings both backends, and
 out of the page, and input methods for Asian languages on Linux. A view costs the browser's own memory plus a buffer the size of the
 view, and CPU for every part of the page that changes; a still page costs almost nothing. JavaFX renders at 60 Hz unless you run with
 `-Djavafx.animation.pulse=<your screen's rate>`.
+
+## AI agents (`jolt-mcp`)
+
+An optional module that lets agents such as Claude Code use your running application through the
+[Model Context Protocol](https://modelcontextprotocol.io), on the official Java SDK. An agent can call only the tools you declare:
+
+```java
+record Find(@Describe("Part of the title") String text) {}
+
+McpEndpoint mcp = McpEndpoint.create(McpOptions.of(appOptions, "Notes", "1.0"));
+mcp.tool("find_notes", Find.class, (call, p) -> notes.find(p.text()))
+   .description("Finds notes by title")
+   .readOnly();                               // a hint for the client: your code is what keeps it true
+mcp.setEnabled(settings.agentsAllowed());     // nothing listens until this is true
+```
+
+Add `io.github.b077as:jolt-mcp:${jolt.version}`. See [AI agents](jolt-docs/pages/serving/mcp.md) for how an agent connects and what
+this does and does not keep safe.
 
 ## When something goes wrong
 

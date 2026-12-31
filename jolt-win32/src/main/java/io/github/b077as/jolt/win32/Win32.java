@@ -174,6 +174,10 @@ final class Win32 {
             FunctionDescriptor.ofVoid(JAVA_INT));
     private static final MethodHandle SHOW_WINDOW = Native.downcall(USER32, "ShowWindow",
             FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_INT));
+    private static final MethodHandle GET_WINDOW_PLACEMENT = Native.downcall(USER32, "GetWindowPlacement",
+            FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS));
+    private static final MethodHandle SET_WINDOW_PLACEMENT = Native.downcall(USER32, "SetWindowPlacement",
+            FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS));
     private static final MethodHandle UPDATE_WINDOW = Native.downcall(USER32, "UpdateWindow",
             FunctionDescriptor.of(JAVA_INT, ADDRESS));
     private static final MethodHandle DESTROY_WINDOW = Native.downcall(USER32, "DestroyWindow",
@@ -551,6 +555,26 @@ final class Win32 {
             margins.set(JAVA_INT, 8, top);
             margins.set(JAVA_INT, 12, bottom);
             int ignored = (int) DWM_EXTEND_FRAME.invokeExact(hwnd, margins);
+        } catch (Throwable t) {
+            throw rethrow(t);
+        }
+    }
+
+    /** Shows a hidden window minimized and not activated; ``maximized`` is what restoring it gives. */
+    static void showMinimized(MemorySegment hwnd, boolean maximized) {
+        try (Arena arena = Arena.ofConfined()) {
+            MemorySegment placement = arena.allocate(44, 4); // WINDOWPLACEMENT: length, flags, showCmd, two POINTs, RECT
+            placement.set(JAVA_INT, 0, 44);
+            int ignored = (int) GET_WINDOW_PLACEMENT.invokeExact(hwnd, placement);
+            if (maximized) {
+                placement.set(JAVA_INT, 4, placement.get(JAVA_INT, 4) | 2); // WPF_RESTORETOMAXIMIZED
+            }
+            placement.set(JAVA_INT, 8, 7); // SW_SHOWMINNOACTIVE
+            ignored = (int) SET_WINDOW_PLACEMENT.invokeExact(hwnd, placement);
+            if ((int) IS_WINDOW_VISIBLE.invokeExact(hwnd) == 0) {
+                // a process started "hidden" has its first show command replaced; see WindowsWindow.display
+                ignored = (int) SET_WINDOW_PLACEMENT.invokeExact(hwnd, placement);
+            }
         } catch (Throwable t) {
             throw rethrow(t);
         }
