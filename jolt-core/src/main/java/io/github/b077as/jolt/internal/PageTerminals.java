@@ -395,7 +395,7 @@ public final class PageTerminals implements Terminals {
             return;
         }
         List<Session> unshown = sessions.values().stream().filter(s -> !s.isShown() && s.exit.isDone()).toList();
-        for (int i = 0; i <= unshown.size() - MAX_UNSHOWN_ENDED; i++) {
+        for (int i = 0; i < unshown.size() - MAX_UNSHOWN_ENDED; i++) {
             sessions.remove(unshown.get(i).id);
         }
     }
