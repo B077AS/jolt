@@ -6,7 +6,7 @@ this file says when they do.
 
 The latest version is the one on [Maven Central](https://central.sonatype.com/artifact/io.github.b077as/jolt-core).
 
-## Unreleased
+## 0.6.2 - 2027-01-01
 
 ### Added
 - **Terminals inside your window.** `WebWindow.enableTerminals()` lets the page run the system's shells in a real pseudo-terminal
@@ -19,11 +19,6 @@ The latest version is the one on [Maven Central](https://central.sonatype.com/ar
   terminal with `onOpen`, and the TypeScript declarations include `jolt.terminal`. They work in a `JoltView` too.
 
 ### Fixed
-- **A page with a channel could connect to every local port.** The default Content-Security-Policy allows `ws://127.0.0.1:*`, because a
-  window's channel port is not known beforehand, so a page could also open WebSockets to other programs on this computer (on Linux, plain HTTP
-  too). Documents served to a window that has a channel (terminals, pop-outs, `jolt.saveAs` and `jolt.notify` use one) now allow that
-  channel's port only. A document loaded before the window's first channel keeps the wider source, so enable what you use before loading the
-  page. If your page connects to another local server of yours, name it: `withCspSource("connect-src", "ws://127.0.0.1:8080")`.
 - **Linux: `minimize()` on a hidden window.** On Wayland the window appeared and took the focus instead of being minimized. On X11 it was
   minimized but `isMinimized()` said `false`.
 - **Linux: `restore()` on a minimized window** did nothing; it now brings the window back, as on Windows.
@@ -32,6 +27,16 @@ The latest version is the one on [Maven Central](https://central.sonatype.com/ar
 - **`jolt-mcp`: a `BigDecimal` argument** was rounded to a `double` on the way. It now arrives with every digit that was sent.
 - **`jolt-mcp`: a request with the wrong shape** (such as `arguments` that is a list) was answered with the exception's text, naming Java
   classes. It now gets a plain error. A `McpToolException` without a message no longer turns into a protocol error.
+
+### Security
+- **A page with a channel could connect to every local port.** The default Content-Security-Policy allows `ws://127.0.0.1:*`, because a
+  window's channel port is not known beforehand, so a page could also open WebSockets to other programs on this computer (on Linux, plain HTTP
+  too). Documents served to a window that has a channel (terminals, pop-outs, `jolt.saveAs` and `jolt.notify` use one) now allow that
+  channel's port only. A document loaded before the window's first channel keeps the wider source, so enable what you use before loading the
+  page. If your page connects to another local server of yours, name it: `withCspSource("connect-src", "ws://127.0.0.1:8080")`.
+
+### Not yet verified
+- Terminals on Windows before 11, with PowerShell 7 or a real WSL distribution, on musl, and with IME input.
 
 ## 0.6.1 - 2026-12-31
 
