@@ -279,6 +279,56 @@ class McpEndpointTest {
         }
     }
 
+    record Amounts(@Nullable Integer whole, @Nullable Double fraction, @Nullable Map<String, Integer> named) {
+    }
+
+    @Test
+    void valuesThatCannotBeHeldAreRefusedAndNotReplaced() throws Exception {
+        endpoint.tool("amounts", Amounts.class, (call, p) -> "ran with " + p);
+        try (Wire wire = connect()) {
+            for (String argument : List.of("\"whole\":1e400", "\"fraction\":-1e400", "\"named\":{\"a\":null}")) {
+                wire.line("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"amounts\",\"arguments\":{"
+                        + argument + "}}}");
+                Answer answer = wire.answer();
+                assertTrue(answer.failed() && answer.text().startsWith("Invalid arguments: "), answer.text());
+            }
+        }
+    }
+
+    record Exact(java.math.BigDecimal amount, List<java.math.BigDecimal> more, @Nullable Integer whole) {
+    }
+
+    @Test
+    void aDecimalArrivesWithEveryDigitItWasSentWith() throws Exception {
+        endpoint.tool("exact", Exact.class, (call, p) -> p.amount().toPlainString() + " " + p.more() + " " + p.whole());
+        try (Wire wire = connect()) {
+            wire.line("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"exact\",\"arguments\":{"
+                    + "\"amount\":12345678901234567.89,\"more\":[0.1234567890123456789],\"whole\":1e2}}}");
+            assertEquals(new Answer(false, "12345678901234567.89 [0.1234567890123456789] 100"), wire.answer());
+            wire.line("{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"exact\",\"arguments\":{"
+                    + "\"amount\":1,\"more\":[],\"whole\":1.0000000000000000001}}}");
+            assertTrue(wire.answer().failed(), "not a whole number, though a double says so");
+        }
+    }
+
+    @Test
+    void neitherAnExceptionNorAMalformedRequestTellsWhatIsInside() throws Exception {
+        endpoint.tool("silent", call -> {
+            throw new McpToolException(null);
+        });
+        try (Wire wire = connect()) {
+            assertEquals(new Answer(true, "The tool failed."), wire.call("silent", Map.of()));
+            for (String params : List.of("{\"name\":\"nothing\",\"arguments\":[1]}", "{\"name\":5}", "\"x\"", "{}")) {
+                wire.line("{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":" + params + "}");
+                String answer = String.valueOf(wire.next());
+                assertFalse(answer.contains("Exception") || answer.contains("java."), answer);
+            }
+            wire.line("{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/list\",\"params\":\"x\"}");
+            String listed = String.valueOf(wire.next());
+            assertFalse(listed.contains("Exception") || listed.contains("java."), listed);
+        }
+    }
+
     @Test
     void onlyAToolExceptionsMessageReachesTheAgent() throws Exception {
         try (Wire wire = connect()) {

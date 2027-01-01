@@ -20,6 +20,11 @@ The latest version is the one on [Maven Central](https://central.sonatype.com/ar
 - **Linux: `minimize()` on a hidden window.** On Wayland the window appeared and took the focus instead of being minimized. On X11 it was
   minimized but `isMinimized()` said `false`.
 - **Linux: `restore()` on a minimized window** did nothing; it now brings the window back, as on Windows.
+- **`jolt-mcp`: a number too large for the argument's type**, such as `1e400`, reached the tool as `0`. It is now refused, and so is `null`
+  inside a map.
+- **`jolt-mcp`: a `BigDecimal` argument** was rounded to a `double` on the way. It now arrives with every digit that was sent.
+- **`jolt-mcp`: a request with the wrong shape** (such as `arguments` that is a list) was answered with the exception's text, naming Java
+  classes. It now gets a plain error. A `McpToolException` without a message no longer turns into a protocol error.
 
 ## 0.6.1 - 2026-12-31
 
