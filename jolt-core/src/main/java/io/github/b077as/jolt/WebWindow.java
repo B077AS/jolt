@@ -543,7 +543,10 @@ public interface WebWindow {
      */
     void maximize();
 
-    /** Undoes {@link #maximize()}: the window goes back to its normal size and position. */
+    /**
+     * Undoes {@link #maximize()}: the window goes back to its normal size and position. A minimized window comes back as it was
+     * before, maximized or not.
+     */
     void restore();
 
     /**

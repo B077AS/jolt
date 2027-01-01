@@ -16,6 +16,11 @@ The latest version is the one on [Maven Central](https://central.sonatype.com/ar
   Closing the terminal, the window or reloading the page ends the shell and what it started, and a page that cannot keep up makes the
   program wait.
 
+### Fixed
+- **Linux: `minimize()` on a hidden window.** On Wayland the window appeared and took the focus instead of being minimized. On X11 it was
+  minimized but `isMinimized()` said `false`.
+- **Linux: `restore()` on a minimized window** did nothing; it now brings the window back, as on Windows.
+
 ## 0.6.1 - 2026-12-31
 
 ### Added

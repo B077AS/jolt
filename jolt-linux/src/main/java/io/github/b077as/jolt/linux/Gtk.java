@@ -85,6 +85,8 @@ final class Gtk {
     private static final MethodHandle GTK_WINDOW_GET_DECORATED =h(GTK, "gtk_window_get_decorated", FunctionDescriptor.of(JAVA_INT, ADDRESS));
     private static final MethodHandle GTK_WINDOW_ICONIFY = h(GTK, "gtk_window_iconify", FunctionDescriptor.ofVoid(ADDRESS));
     private static final MethodHandle GTK_WINDOW_DEICONIFY = h(GTK, "gtk_window_deiconify", FunctionDescriptor.ofVoid(ADDRESS));
+    private static final MethodHandle GTK_WINDOW_SET_FOCUS_ON_MAP = h(GTK, "gtk_window_set_focus_on_map",
+            FunctionDescriptor.ofVoid(ADDRESS, JAVA_INT));
     private static final MethodHandle GTK_WINDOW_BEGIN_MOVE_DRAG = h(GTK, "gtk_window_begin_move_drag",
             FunctionDescriptor.ofVoid(ADDRESS, JAVA_INT, JAVA_INT, JAVA_INT, JAVA_INT));
     private static final MethodHandle GTK_WINDOW_BEGIN_RESIZE_DRAG = h(GTK, "gtk_window_begin_resize_drag",
@@ -401,6 +403,10 @@ final class Gtk {
 
     static void windowIconify(MemorySegment window) {
         call(GTK_WINDOW_ICONIFY, window);
+    }
+
+    static void windowSetFocusOnMap(MemorySegment window, boolean focus) {
+        call(GTK_WINDOW_SET_FOCUS_ON_MAP, window, focus ? 1 : 0);
     }
 
     static void windowDeiconify(MemorySegment window) {

@@ -276,7 +276,7 @@ final class Callbacks {
                 window.onIconifiedChanged((now & GDK_WINDOW_STATE_ICONIFIED) != 0);
             }
             if ((changed & GDK_WINDOW_STATE_FOCUSED) != 0) {
-                window.onFocusedChanged((now & GDK_WINDOW_STATE_FOCUSED) != 0);
+                window.onFocusedChanged((now & GDK_WINDOW_STATE_FOCUSED) != 0, (now & GDK_WINDOW_STATE_ICONIFIED) != 0);
             }
         }
         return 0; // FALSE: let GTK handle the event too

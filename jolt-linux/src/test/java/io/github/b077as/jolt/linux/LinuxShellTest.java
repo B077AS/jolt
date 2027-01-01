@@ -55,6 +55,28 @@ class LinuxShellTest {
     }
 
     @Test
+    void aHiddenWindowThatWasMinimizedSaysSoAndRestoreBringsItBack() {
+        org.junit.jupiter.api.Assumptions.assumeTrue(System.getenv("JOLT_TEST_NO_WINDOW_MANAGER") == null
+                && System.getenv("JOLT_TEST_KIOSK_COMPOSITOR") == null, "needs a window manager that can minimize");
+        StringBuffer log = new StringBuffer();
+        WebWindowContract.runApp(30, app -> {
+            WebWindow window = app.createWindow(WindowOptions.defaults().withSize(300, 200).withVisible(false));
+            window.minimize();
+            // later than the focus that mapping a window reports on Wayland, which must not undo the minimize
+            java.util.concurrent.CompletableFuture.delayedExecutor(800, java.util.concurrent.TimeUnit.MILLISECONDS)
+                    .execute(() -> app.dispatch(() -> {
+                        log.append("minimized=").append(window.isMinimized()).append(" focused=").append(window.isFocused());
+                        window.restore();
+                        WebWindowContract.eventually(() -> !window.isMinimized() && window.isFocused(), 5000).thenAccept(back -> {
+                            log.append(" restored=").append(back);
+                            window.close();
+                        });
+                    }));
+        });
+        assertEquals("minimized=true focused=false restored=true", log.toString());
+    }
+
+    @Test
     void theCloseButtonOnlyHidesAWindowWhoseCloseBehaviorIsHideAndFocusBringsItBack() {
         StringBuffer log = new StringBuffer();
         WebWindowContract.runApp(30, app -> {

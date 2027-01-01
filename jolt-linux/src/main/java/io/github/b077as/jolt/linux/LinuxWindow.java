@@ -125,6 +125,8 @@ final class LinuxWindow implements WebWindow, NativeResourceHost, NativeDialogHo
     /** Mirrors of the window's state for callers on other threads; kept up to date on the UI thread. */
     private volatile boolean visible;
     private volatile boolean iconified;
+    /** Being mapped minimized on Wayland: until the focus that comes with mapping is gone again it means nothing. UI thread. */
+    private boolean mappingMinimized;
     /** Fed by the window-state signal (GDK_WINDOW_STATE_FOCUSED): the window manager gave this window the keyboard focus. */
     private volatile boolean focused;
     private volatile CloseBehavior closeBehavior = CloseBehavior.CLOSE;
@@ -653,14 +655,11 @@ final class LinuxWindow implements WebWindow, NativeResourceHost, NativeDialogHo
         }
         app.dispatch(() -> {
             if (!destroyed) {
-                Gtk.windowIconify(window);
-                if (!visible) {
+                if (visible) {
+                    Gtk.windowIconify(window);
+                } else {
                     // never shown, or hidden: it has to be shown to be on the taskbar, already minimized
-                    Gtk.widgetShow(window);
-                    shown = true;
-                    visible = true;
-                    maximizeWhenShown = false;
-                    fullscreenWhenShown = false;
+                    showMinimized();
                 }
                 if (DesktopEntry.onWayland()) {
                     // xdg-shell never tells a client that its window was minimized, so GDK sends no ICONIFIED state;
@@ -669,6 +668,24 @@ final class LinuxWindow implements WebWindow, NativeResourceHost, NativeDialogHo
                 }
             }
         });
+    }
+
+    private void showMinimized() {
+        if (DesktopEntry.onWayland()) {
+            // xdg-shell can only minimize a window the compositor already knows, and GTK drops the request before that
+            mappingMinimized = true;
+            Gtk.windowSetFocusOnMap(window, false);
+            Gtk.widgetShow(window);
+            Gtk.windowIconify(window);
+            Gtk.windowSetFocusOnMap(window, true);
+        } else {
+            Gtk.windowIconify(window); // X11: the window is mapped as an icon, so it never takes the focus
+            Gtk.widgetShow(window);
+        }
+        shown = true;
+        visible = true;
+        maximizeWhenShown = false;
+        fullscreenWhenShown = false;
     }
 
     @Override
@@ -784,6 +801,7 @@ final class LinuxWindow implements WebWindow, NativeResourceHost, NativeDialogHo
         }
         app.dispatch(() -> {
             if (!destroyed) {
+                mappingMinimized = false;
                 Gtk.windowDeiconify(window);
                 Gtk.windowPresent(window); // also shows a hidden window; on Wayland the compositor may only mark it as wanting attention
                 shown = true;
@@ -817,7 +835,14 @@ final class LinuxWindow implements WebWindow, NativeResourceHost, NativeDialogHo
         app.dispatch(() -> {
             if (!destroyed) {
                 maximizeWhenShown = false;
-                Gtk.windowUnmaximize(window);
+                if (iconified) {
+                    // as on Windows: a minimized window comes back as it was, maximized or not
+                    mappingMinimized = false;
+                    Gtk.windowDeiconify(window);
+                    Gtk.windowPresent(window);
+                } else {
+                    Gtk.windowUnmaximize(window);
+                }
             }
         });
     }
@@ -870,10 +895,14 @@ final class LinuxWindow implements WebWindow, NativeResourceHost, NativeDialogHo
     }
 
     /** The window-state signal: the window gained or lost the keyboard focus. */
-    void onFocusedChanged(boolean nowFocused) {
+    void onFocusedChanged(boolean nowFocused, boolean stateSaysIconified) {
         focused = nowFocused;
-        if (nowFocused) {
+        // GTK reports a window that is mapped minimized as minimized and focused in one go (X11): that focus is not real
+        // Wayland does not report the minimized state, but does report a passing focus for the window it maps
+        if (nowFocused && !stateSaysIconified && !mappingMinimized) {
             iconified = false; // a minimized window cannot have the focus (Wayland sends no iconified state)
+        } else if (!nowFocused) {
+            mappingMinimized = false;
         }
         pushFrameState();
     }
