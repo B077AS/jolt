@@ -79,6 +79,7 @@ Since 0.4.2, with streaming, interceptors and TypeScript in 0.5.0. Explained on 
 | `window.askPageToClose()` | `jolt.onCloseRequest(handler)` | Since 0.5.2. The page decides whether to close. [Closing](../desktop/lifecycle.md#ask-page) |
 | `window.show()` | `jolt.ready()` | Since 0.5.3, the page can reveal itself: replaces the window's placeholder. [Placeholder](../desktop/window-options.md#placeholder) |
 | `window.openChannel(name, [ChannelOptions])` | `jolt.channel(name)` | Binary pipe. [Channels](../serving/channels.md) |
+| `window.enableTerminals([TerminalOptions])` | `jolt.terminal.open()` | Shells in the window. [Terminals](../desktop/terminal.md) |
 | `window.dialogs()`, `enableSaveAs()` | `jolt.saveAs(...)` | [Dialogs](../desktop/dialogs.md) |
 | `window.enableNotifications(app)` | `jolt.notify(...)` | [Notifications](../desktop/notifications.md) |
 | `window.enableOpenWindow(app, opener)` | `jolt.openWindow`, `jolt.broadcast`, `jolt.onBroadcast` | [Pop-out windows](../desktop/popout-windows.md) |

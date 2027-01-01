@@ -74,7 +74,8 @@ as it does in a window:
 - `loadResources` with a [`Router`](../serving/router.md), `loadHtml`, `eval`, start-up scripts and [messages](../start/messaging.md);
 - [`Rpc`](../start/rpc.md) (attach it to `page()`), the [`SecurityPolicy`](security.md) and `onBlocked`;
 - [downloads](../desktop/downloads.md), and [load and crash events](../desktop/lifecycle.md);
-- `setContextMenu` and `edit(EditCommand)`.
+- `setContextMenu` and `edit(EditCommand)`;
+- [terminals](../desktop/terminal.md).
 
 Calls made before the view is in a shown window are queued and applied once it is. What only a window has (title, icon, size, full screen, taskbar,
 menu bar, native dialogs) is not there: use the `Stage` the view is in, and JavaFX's `FileChooser`.

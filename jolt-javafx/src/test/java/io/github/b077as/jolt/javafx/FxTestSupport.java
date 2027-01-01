@@ -19,6 +19,10 @@ public final class FxTestSupport {
         if (started) {
             return;
         }
+        // JavaFX draws through X11, also on Wayland (XWayland), and cannot be started a second time after it failed
+        org.junit.jupiter.api.Assumptions.assumeFalse(
+                System.getProperty("os.name", "").startsWith("Linux") && System.getenv("DISPLAY") == null,
+                "JavaFX needs an X display");
         CountDownLatch up = new CountDownLatch(1);
         Platform.startup(up::countDown);
         try {

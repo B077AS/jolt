@@ -6,6 +6,38 @@ this file says when they do.
 
 The latest version is the one on [Maven Central](https://central.sonatype.com/artifact/io.github.b077as/jolt-core).
 
+## 0.6.2 - 2027-01-01
+
+### Added
+- **Terminals inside your window.** `WebWindow.enableTerminals()` lets the page run the system's shells in a real pseudo-terminal
+  (`jolt.terminal.open()`, then `session.attach(term)` with [xterm.js](https://xtermjs.org)): PowerShell, Command Prompt, Git Bash and WSL on
+  Windows, the user's shell, bash, zsh and fish on Linux. Java can start programs in a terminal too, for a Run button. Built on ConPTY and
+  Linux pseudo-terminals through FFM, with no new dependency. Off until enabled; the page picks a shell by id and never sends a command line.
+  Closing the terminal, the window or reloading the page ends the shell and what it started, and a page that cannot keep up makes the
+  program wait. A terminal can start in a folder of its own (`terminals.open(shell, folder)`, and from the page once
+  `withDirectoriesFromPage()` allows it), a running session can move to another xterm.js view (`session.detach()`), Java hears of every
+  terminal with `onOpen`, and the TypeScript declarations include `jolt.terminal`. They work in a `JoltView` too.
+
+### Fixed
+- **Linux: `minimize()` on a hidden window.** On Wayland the window appeared and took the focus instead of being minimized. On X11 it was
+  minimized but `isMinimized()` said `false`.
+- **Linux: `restore()` on a minimized window** did nothing; it now brings the window back, as on Windows.
+- **`jolt-mcp`: a number too large for the argument's type**, such as `1e400`, reached the tool as `0`. It is now refused, and so is `null`
+  inside a map.
+- **`jolt-mcp`: a `BigDecimal` argument** was rounded to a `double` on the way. It now arrives with every digit that was sent.
+- **`jolt-mcp`: a request with the wrong shape** (such as `arguments` that is a list) was answered with the exception's text, naming Java
+  classes. It now gets a plain error. A `McpToolException` without a message no longer turns into a protocol error.
+
+### Security
+- **A page with a channel could connect to every local port.** The default Content-Security-Policy allows `ws://127.0.0.1:*`, because a
+  window's channel port is not known beforehand, so a page could also open WebSockets to other programs on this computer (on Linux, plain HTTP
+  too). Documents served to a window that has a channel (terminals, pop-outs, `jolt.saveAs` and `jolt.notify` use one) now allow that
+  channel's port only. A document loaded before the window's first channel keeps the wider source, so enable what you use before loading the
+  page. If your page connects to another local server of yours, name it: `withCspSource("connect-src", "ws://127.0.0.1:8080")`.
+
+### Not yet verified
+- Terminals on Windows before 11, with PowerShell 7 or a real WSL distribution, on musl, and with IME input.
+
 ## 0.6.1 - 2026-12-31
 
 ### Added

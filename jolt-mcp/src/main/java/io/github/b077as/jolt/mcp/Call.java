@@ -2,6 +2,7 @@ package io.github.b077as.jolt.mcp;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /** The state of one running call. Its connection cancels it; the thread that runs the tool reads it. */
@@ -14,6 +15,8 @@ final class Call implements McpCall {
 
     private final McpClient client;
     final Object id;
+    /** What was sent, with exact numbers. */
+    final Map<?, ?> arguments;
     /** Whether the client has been sent its answer, or is not to get one. */
     final AtomicBoolean answered = new AtomicBoolean();
     private final List<Runnable> actions = new ArrayList<>();
@@ -21,9 +24,10 @@ final class Call implements McpCall {
     private volatile Stop stopped;
     private Thread thread;
 
-    Call(McpClient client, Object id) {
+    Call(McpClient client, Object id, Map<?, ?> arguments) {
         this.client = client;
         this.id = id;
+        this.arguments = arguments;
     }
 
     @Override

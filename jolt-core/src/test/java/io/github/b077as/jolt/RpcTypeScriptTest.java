@@ -197,6 +197,20 @@ class RpcTypeScriptTest {
                   const wrong: number = await window.jolt.call("notes.add", { text: "x" });
                   // @ts-expect-error owner is never null
                   const maybe: null = notes[0].owner;
+
+                  const view = {
+                    cols: 80, rows: 24,
+                    write(data: string | Uint8Array, callback?: () => void) {},
+                    onData: (listener: (data: string) => void) => ({ dispose() {} }),
+                    onResize: (listener: (size: { cols: number; rows: number }) => void) => ({ dispose() {} }),
+                  };
+                  const shells = await window.jolt.terminal.shells();
+                  const session = await window.jolt.terminal.open(shells[0], { cols: 80, rows: 24, directory: "/tmp" });
+                  session.attach(view).onExit((code: number) => console.log(code));
+                  session.detach();
+                  window.jolt.terminal.onOpen((other) => other.onData((bytes: Uint8Array) => {}));
+                  // @ts-expect-error not an option
+                  await window.jolt.terminal.open("bash", { folder: "/tmp" });
                 }
                 """);
         Files.writeString(dir.resolve("tsconfig.json"), """

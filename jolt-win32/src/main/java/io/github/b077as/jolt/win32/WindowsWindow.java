@@ -25,6 +25,7 @@ import io.github.b077as.jolt.internal.FileDragProtocol;
 import io.github.b077as.jolt.internal.FileDropProtocol;
 import io.github.b077as.jolt.internal.FrameProtocol;
 import io.github.b077as.jolt.internal.FrameScript;
+import io.github.b077as.jolt.internal.ChannelServers;
 import io.github.b077as.jolt.internal.Icons;
 import io.github.b077as.jolt.internal.NativeDialogHost;
 import io.github.b077as.jolt.internal.NativeFileDragHost;
@@ -67,7 +68,8 @@ import static java.lang.foreign.ValueLayout.JAVA_LONG;
  * <p>Public methods may be called from any thread; they hop to the UI thread. Everything below the
  * "UI thread" marker must only run there.
  */
-final class WindowsWindow implements WebWindow, NativeResourceHost, NativeDialogHost, NativeFileDragHost, FrameProtocol.Host {
+final class WindowsWindow implements WebWindow, NativeResourceHost, NativeDialogHost, NativeFileDragHost, FrameProtocol.Host,
+        io.github.b077as.jolt.internal.NativeTerminalHost {
 
     private static final System.Logger LOG = System.getLogger("io.github.b077as.jolt.win32");
     private static final int STYLE = Win32.WS_OVERLAPPEDWINDOW | Win32.WS_CLIPCHILDREN | Win32.WS_CLIPSIBLINGS;
@@ -2310,7 +2312,7 @@ public CompletableFuture<String> eval(String script) {
         served.put(path, html.getBytes(StandardCharsets.UTF_8));
         htmlDocument = path;
         htmlAlias = null;
-        servedPolicy = guard.policy().htmlContentSecurityPolicy();
+        servedPolicy = ChannelServers.policyFor(this, guard.policy().htmlContentSecurityPolicy());
         installResourceInterception();
         navigate(WebView2Abi.ICoreWebView2.NAVIGATE, VIRTUAL_ORIGIN + path);
     }
@@ -2543,5 +2545,10 @@ public CompletableFuture<String> eval(String script) {
                 LOG.log(System.Logger.Level.ERROR, "onClosed listener failed", e);
             }
         }
+    }
+
+    @Override
+    public io.github.b077as.jolt.internal.PtyBackend ptyBackend() {
+        return WindowsTerminals.backend();
     }
 }

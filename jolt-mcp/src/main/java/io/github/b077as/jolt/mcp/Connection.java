@@ -43,6 +43,7 @@ final class Connection implements McpServerTransportProvider, McpServerTransport
     private static final int PARSE_ERROR = -32700;
     private static final int INVALID_REQUEST = -32600;
     private static final int METHOD_NOT_FOUND = -32601;
+    private static final int INVALID_PARAMS = -32602;
     private static final int INTERNAL_ERROR = -32603;
     private static final int BUSY = -32000;
 
@@ -145,7 +146,7 @@ final class Connection implements McpServerTransportProvider, McpServerTransport
         }
         switch (message) {
             case McpSchema.JSONRPCNotification notification -> notified(notification);
-            case McpSchema.JSONRPCRequest request -> requested(request);
+            case McpSchema.JSONRPCRequest request -> requested(request, text);
             default -> {
                 // an answer to a question this server never asks
             }
@@ -175,7 +176,7 @@ final class Connection implements McpServerTransportProvider, McpServerTransport
         }
     }
 
-    private void requested(McpSchema.JSONRPCRequest request) {
+    private void requested(McpSchema.JSONRPCRequest request, String text) {
         Object id = request.id();
         if (id == null) {
             sendError(null, INVALID_REQUEST, "a request needs an id");
@@ -189,8 +190,11 @@ final class Connection implements McpServerTransportProvider, McpServerTransport
                     sendError(id, INVALID_REQUEST, "initialize first");
                 } else if (request.method().equals("tools/list")) {
                     session.handle(request).block();
+                } else if (request.params() instanceof Map<?, ?> params && params.get("arguments") != null
+                        && !(params.get("arguments") instanceof Map<?, ?>)) {
+                    sendError(id, INVALID_PARAMS, "arguments must be an object");
                 } else {
-                    call(request);
+                    call(request, text);
                 }
             }
             // also what makes a client of a newer protocol fall back to this one
@@ -223,10 +227,17 @@ final class Connection implements McpServerTransportProvider, McpServerTransport
         return clean.toString();
     }
 
-    private void call(McpSchema.JSONRPCRequest request) {
+    private void call(McpSchema.JSONRPCRequest request, String text) {
         String key = key(request.id());
         if (calls.containsKey(key)) {
             sendError(request.id(), INVALID_REQUEST, "a call with this id is still running");
+            return;
+        }
+        Map<?, ?> arguments;
+        try {
+            arguments = exactArguments(text);
+        } catch (IllegalArgumentException e) {
+            sendError(request.id(), INVALID_PARAMS, "the arguments hold a number that is too large");
             return;
         }
         if (!permits.tryAcquire()) {
@@ -234,7 +245,7 @@ final class Connection implements McpServerTransportProvider, McpServerTransport
                     "Too many calls at once (the limit is " + options.maxConcurrentCalls() + "). Wait for one to finish.");
             return;
         }
-        Call call = new Call(client, request.id());
+        Call call = new Call(client, request.id(), arguments);
         calls.put(key, call);
         Thread.ofVirtual().name("jolt-mcp-call").start(() -> {
             try {
@@ -250,6 +261,13 @@ final class Connection implements McpServerTransportProvider, McpServerTransport
                 permits.release();
             }
         });
+    }
+
+    /** The arguments with their numbers as written: the SDK's reader rounds a decimal to a double. */
+    private static Map<?, ?> exactArguments(String text) {
+        return io.github.b077as.jolt.internal.BasicJson.parse(text) instanceof Map<?, ?> message
+                && message.get("params") instanceof Map<?, ?> params
+                && params.get("arguments") instanceof Map<?, ?> arguments ? arguments : Map.of();
     }
 
     /** Ids are text or numbers, and {@code 1} is not {@code "1"}. */
@@ -268,8 +286,19 @@ final class Connection implements McpServerTransportProvider, McpServerTransport
                     return; // cancelled or timed out meanwhile
                 }
             }
-            write(message);
+            write(withoutDetails(message));
         });
+    }
+
+    /** The SDK answers a request it cannot handle with the exception's own text, which is not for the client to see. */
+    private static McpSchema.JSONRPCMessage withoutDetails(McpSchema.JSONRPCMessage message) {
+        if (message instanceof McpSchema.JSONRPCResponse response && response.error() != null
+                && response.error().code() == INTERNAL_ERROR) {
+            LOG.log(System.Logger.Level.DEBUG, "a request failed: " + response.error().message());
+            return McpSchema.JSONRPCResponse.error(response.id(),
+                    new McpSchema.JSONRPCResponse.JSONRPCError(INTERNAL_ERROR, "Internal error"));
+        }
+        return message;
     }
 
     /** Sends without asking whether the call has been answered: the caller has taken that over. */

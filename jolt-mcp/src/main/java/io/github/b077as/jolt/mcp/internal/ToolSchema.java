@@ -157,10 +157,16 @@ public final class ToolSchema {
                 if (!(value instanceof Number number) || number.doubleValue() != Math.rint(number.doubleValue())) {
                     return name + " must be a whole number";
                 }
+                if (isOutOfRange(number)) {
+                    return name + " is out of range";
+                }
             }
             case "number" -> {
-                if (!(value instanceof Number)) {
+                if (!(value instanceof Number number)) {
                     return name + " must be a number";
+                }
+                if (isOutOfRange(number)) {
+                    return name + " is out of range";
                 }
             }
             case "array" -> {
@@ -188,6 +194,11 @@ public final class ToolSchema {
         return null;
     }
 
+    /** A JSON number too large for a double is read as infinity, which no argument can hold. */
+    private static boolean isOutOfRange(Number number) {
+        return Double.isInfinite(number.doubleValue());
+    }
+
     private static String members(Map<?, ?> schema, Map<?, ?> map, String path) {
         String prefix = path.isEmpty() ? "" : path + ".";
         Map<?, ?> properties = (Map<?, ?>) schema.get("properties");
@@ -204,6 +215,10 @@ public final class ToolSchema {
             if (expected == null) {
                 return "unknown argument '" + prefix + entry.getKey() + "'"
                         + (properties == null || properties.isEmpty() ? " (there are none)" : "; known: " + properties.keySet());
+            }
+            // a record's optional member may be null; a map has no optional members, so its values may not, as in a list
+            if (entry.getValue() == null && properties == null) {
+                return "'" + prefix + entry.getKey() + "' must not be null";
             }
             if (entry.getValue() != null) {
                 String problem = problem(expected, entry.getValue(), prefix + entry.getKey());

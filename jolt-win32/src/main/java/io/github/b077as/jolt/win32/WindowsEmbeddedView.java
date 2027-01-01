@@ -21,6 +21,7 @@ import io.github.b077as.jolt.Shortcut;
 import io.github.b077as.jolt.WindowClosedException;
 import io.github.b077as.jolt.WindowOptions;
 import io.github.b077as.jolt.internal.BridgeScript;
+import io.github.b077as.jolt.internal.ChannelServers;
 import io.github.b077as.jolt.internal.NativeResourceHost;
 import io.github.b077as.jolt.internal.PageCloseProtocol;
 import io.github.b077as.jolt.internal.PageGoneException;
@@ -63,7 +64,7 @@ import static java.lang.foreign.ValueLayout.JAVA_LONG;
  *
  * <p>Page-level methods can be called from any thread; everything else runs on the UI thread of the {@link EmbeddingHost}.
  */
-final class WindowsEmbeddedView implements EmbeddedView, NativeResourceHost {
+final class WindowsEmbeddedView implements EmbeddedView, NativeResourceHost, io.github.b077as.jolt.internal.NativeTerminalHost {
 
     private static final System.Logger LOG = System.getLogger("io.github.b077as.jolt.win32");
 
@@ -1180,7 +1181,7 @@ final class WindowsEmbeddedView implements EmbeddedView, NativeResourceHost {
         served.put(path, html.getBytes(StandardCharsets.UTF_8));
         htmlDocument = path;
         htmlAlias = null;
-        servedPolicy = guard.policy().htmlContentSecurityPolicy();
+        servedPolicy = ChannelServers.policyFor(this, guard.policy().htmlContentSecurityPolicy());
         installResourceInterception();
         navigate(WebView2Abi.ICoreWebView2.NAVIGATE, VIRTUAL_ORIGIN + path);
     }
@@ -1485,5 +1486,10 @@ final class WindowsEmbeddedView implements EmbeddedView, NativeResourceHost {
                 LOG.log(System.Logger.Level.ERROR, "onClosed listener failed", e);
             }
         }
+    }
+
+    @Override
+    public io.github.b077as.jolt.internal.PtyBackend ptyBackend() {
+        return WindowsTerminals.backend();
     }
 }

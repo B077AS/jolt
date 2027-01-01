@@ -140,6 +140,7 @@ public final class McpEndpoint implements AutoCloseable {
         Path written = socket.resolveSibling(socket.getFileName() + ".mcp.new");
         try {
             Files.writeString(written, json().writeValueAsString(description));
+            ownerOnly(written); // what it says about the tools is what an agent is told: nobody else may change it
             Files.move(written, file, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
         } catch (IOException e) {
             // agents still connect to the running application; they only cannot list its tools while it is closed
@@ -412,9 +413,9 @@ public final class McpEndpoint implements AutoCloseable {
         call.running();
         try {
             call.throwIfCancelled();
-            Record params = tool.params() == null ? null : read(tool, arguments);
+            Record params = tool.params() == null ? null : read(tool, call.arguments);
             if (tool.params() == null) {
-                check(tool, arguments);
+                check(tool, call.arguments);
             }
             text = render(tool.handler().handle(call, params));
             if (text.length() > options.maxResultChars()) {
@@ -423,7 +424,7 @@ public final class McpEndpoint implements AutoCloseable {
                         + " characters). Ask for less, such as fewer rows or columns.";
             }
         } catch (McpToolException e) {
-            error = e.getMessage();
+            error = e.getMessage() == null ? "The tool failed." : e.getMessage();
         } catch (VirtualMachineError e) {
             throw e;
         } catch (Throwable e) {
@@ -460,7 +461,8 @@ public final class McpEndpoint implements AutoCloseable {
     }
 
     private static String timedOut(Duration limit) {
-        return "The call took longer than " + Math.max(1, limit.toSeconds()) + " seconds and was stopped.";
+        long seconds = Math.max(1, limit.toSeconds());
+        return "The call took longer than " + seconds + (seconds == 1 ? " second" : " seconds") + " and was stopped.";
     }
 
     private static McpSchema.CallToolResult result(String text, boolean failed) {
@@ -478,14 +480,14 @@ public final class McpEndpoint implements AutoCloseable {
         };
     }
 
-    private static void check(McpTool tool, Map<String, Object> arguments) {
+    private static void check(McpTool tool, Map<?, ?> arguments) {
         String problem = ToolSchema.problem(tool.inputSchema(), arguments, "");
         if (problem != null) {
             throw new McpToolException("Invalid arguments: " + problem);
         }
     }
 
-    private static Record read(McpTool tool, Map<String, Object> arguments) throws ReflectiveOperationException {
+    private static Record read(McpTool tool, Map<?, ?> arguments) throws ReflectiveOperationException {
         check(tool, arguments);
         RecordComponent[] components = tool.params().getRecordComponents();
         Class<?>[] types = new Class<?>[components.length];

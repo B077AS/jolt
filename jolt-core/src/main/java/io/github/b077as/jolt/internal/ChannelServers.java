@@ -46,6 +46,19 @@ public final class ChannelServers {
     }
 
     /**
+     * The policy to serve with a document of {@code window}: once the window has a channel server, its port takes the place of
+     * "every port of this machine". A document served before that keeps the wider source, or a channel opened while it is
+     * shown could not reach it.
+     */
+    public static String policyFor(WebWindow window, String policy) {
+        ChannelServer server;
+        synchronized (SERVERS) {
+            server = SERVERS.get(window);
+        }
+        return server == null ? policy : Csp.narrowedTo(policy, server.port());
+    }
+
+    /**
      * A policy without a source for the channel breaks it silently: the page's connection is refused and, for pop-out
      * windows, saving and notifications, nothing in Java hears of it. So say so.
      */
