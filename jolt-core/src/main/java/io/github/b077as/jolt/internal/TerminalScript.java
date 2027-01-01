@@ -11,7 +11,7 @@ final class TerminalScript {
                   if (!window.jolt || window.__joltTerminal || window.top !== window) return;
                   const ENCODER = new TextEncoder(), DECODER = new TextDecoder();
                   const DOCUMENT = Math.random().toString(36).slice(2) + Date.now().toString(36);
-                  const CHUNK = 65536;
+                  const CHUNK = 65536, HISTORY = 262144;
                   let channel = null, nextRequest = 1, listening = false;
                   const requests = new Map(), terminals = new Map(), openListeners = new Set(), unclaimed = [];
 
@@ -35,20 +35,40 @@ final class TerminalScript {
                   const bounded = (n, fallback) => Math.max(1, Math.min(1000, Math.floor(Number(n)) || fallback));
 
                   const create = (id, shell) => {
-                    const early = [], exitListeners = new Set(), subscriptions = [];
-                    let sink = null, flush = null, exitCode = null, closed = false;
+                    const early = [], history = [], unconfirmed = new Set(), exitListeners = new Set();
+                    let receiver = null, historyBytes = 0, exitCode = null, closed = false;
                     const acknowledge = (bytes) => {
                       if (closed) return;
                       const b = new Uint8Array(4);
                       new DataView(b.buffer).setUint32(0, bytes);
                       send(8, id, b);
                     };
-                    const deliver = (bytes) => sink(bytes, () => acknowledge(bytes.length));
-                    const consume = (write, after) => {
-                      if (sink) throw new Error('this terminal already has a receiver');
-                      sink = write;
-                      flush = after;
+                    // each piece is acknowledged once: when it is drawn, or when the receiver that has it is detached
+                    const deliver = (bytes) => {
+                      history.push(bytes);
+                      historyBytes += bytes.length;
+                      while (historyBytes > HISTORY && history.length > 1) historyBytes -= history.shift().length;
+                      const piece = { length: bytes.length };
+                      unconfirmed.add(piece);
+                      receiver.write(bytes, () => { if (unconfirmed.delete(piece)) acknowledge(piece.length); });
+                    };
+                    const consume = (write, after, listen) => {
+                      if (receiver) throw new Error('this terminal already has a receiver: call detach() first');
+                      const current = receiver = { write, after, subscriptions: [] };
+                      const past = history.slice();
+                      past.forEach((bytes) => write(bytes, () => {}));
+                      // listening starts behind what was shown before, so that the questions in it are not answered twice
+                      const start = () => { if (receiver === current) current.subscriptions.push(...listen()); };
+                      if (past.length) after(start); else start();
                       early.splice(0).forEach(deliver);
+                    };
+                    const detach = () => {
+                      const old = receiver;
+                      if (!old) return;
+                      receiver = null;
+                      old.subscriptions.splice(0).forEach((s) => { if (s && s.dispose) s.dispose(); });
+                      unconfirmed.forEach((piece) => acknowledge(piece.length));
+                      unconfirmed.clear();
                     };
                     const write = (data) => {
                       if (closed) return;
@@ -61,26 +81,29 @@ final class TerminalScript {
                     const finish = (code) => {
                       exitCode = code;
                       const tell = () => [...exitListeners].forEach((cb) => call(cb, code));
-                      if (flush) flush(tell); else tell();
+                      if (receiver) receiver.after(tell); else tell();
                     };
                     const terminal = Object.freeze({
                       shell,
                       write,
                       resize,
                       onData: (callback) => {
-                        consume((bytes, done) => { call(callback, bytes); done(); }, null);
+                        consume((bytes, done) => { call(callback, bytes); done(); }, (then) => then(), () => []);
                         return terminal;
                       },
                       attach: (xterm) => {
-                        subscriptions.push(xterm.onData(write));
-                        if (xterm.onBinary) {
-                          subscriptions.push(xterm.onBinary((s) => write(Uint8Array.from(s, (c) => c.charCodeAt(0) & 255))));
-                        }
-                        subscriptions.push(xterm.onResize((e) => resize(e.cols, e.rows)));
+                        consume((bytes, done) => xterm.write(bytes, done), (then) => xterm.write('', then), () => {
+                          const typing = [xterm.onData(write)];
+                          if (xterm.onBinary) {
+                            typing.push(xterm.onBinary((s) => write(Uint8Array.from(s, (c) => c.charCodeAt(0) & 255))));
+                          }
+                          return typing;
+                        });
+                        receiver.subscriptions.push(xterm.onResize((e) => resize(e.cols, e.rows)));
                         resize(xterm.cols, xterm.rows);
-                        consume((bytes, done) => xterm.write(bytes, done), (then) => xterm.write('', then));
                         return terminal;
                       },
+                      detach,
                       onExit: (callback) => {
                         exitListeners.add(callback);
                         if (exitCode !== null) call(callback, exitCode);
@@ -91,10 +114,10 @@ final class TerminalScript {
                         send(7, id);
                         closed = true;
                         terminals.delete(id);
-                        subscriptions.splice(0).forEach((s) => { if (s && s.dispose) s.dispose(); });
+                        detach();
                       },
                     });
-                    terminals.set(id, { terminal, output: (bytes) => (sink ? deliver(bytes) : early.push(bytes)), finish });
+                    terminals.set(id, { terminal, output: (bytes) => (receiver ? deliver(bytes) : early.push(bytes)), finish });
                     return terminal;
                   };
 
@@ -163,9 +186,12 @@ final class TerminalScript {
 
                   const open = (shell, options) => {
                     const name = ENCODER.encode(shell == null ? '' : String(typeof shell === 'object' ? shell.id : shell));
-                    const payload = new Uint8Array(4 + name.length);
+                    const folder = ENCODER.encode(options && options.directory ? String(options.directory) : '');
+                    const payload = new Uint8Array(6 + name.length + folder.length);
                     payload.set(size(bounded(options && options.cols, 80), bounded(options && options.rows, 24)));
-                    payload.set(name, 4);
+                    new DataView(payload.buffer).setUint16(4, name.length);
+                    payload.set(name, 6);
+                    payload.set(folder, 6 + name.length);
                     return ask(4, payload);
                   };
 

@@ -6,6 +6,10 @@ import io.github.b077as.jolt.BlockedEvent;
 import io.github.b077as.jolt.Menu;
 import io.github.b077as.jolt.Router;
 import io.github.b077as.jolt.Rpc;
+import io.github.b077as.jolt.Shell;
+import io.github.b077as.jolt.Terminal;
+import io.github.b077as.jolt.TerminalOptions;
+import io.github.b077as.jolt.Terminals;
 import io.github.b077as.jolt.WindowClosedException;
 import io.github.b077as.jolt.WindowOptions;
 import javafx.event.Event;
@@ -367,6 +371,38 @@ class JoltViewTest {
         view.page().loadResources(path -> files.containsKey(path) ? files.get(path).getBytes() : null, router);
         assertEquals("page:hello jolt:{\"text\":\"hi\"}", next("page:"));
         assertNotNull(rpc);
+    }
+
+    @Test
+    void aTerminalRunsInAViewAsItDoesInAWindow() throws Exception {
+        open();
+        var files = java.util.Map.of(
+                "index.html", "<!DOCTYPE html><meta charset=\"utf-8\"><script src=\"t.js\"></script>",
+                "t.js", """
+                        const decoder = new TextDecoder();
+                        let all = '';
+                        const show = (session) => session.onData((bytes) => {
+                          all += decoder.decode(bytes, { stream: true });
+                          if (all.includes('from-java') && all.includes('from-page')) jolt.postMessage('both');
+                        });
+                        jolt.terminal.onOpen(show);
+                        jolt.terminal.open('test').then((session) => { show(session); jolt.postMessage('open'); },
+                            (e) => jolt.postMessage('failed ' + e.message));
+                        """);
+        boolean windows = System.getProperty("os.name", "").startsWith("Windows");
+        Shell fromPage = windows ? Shell.of("test", "Test", "cmd.exe", "/d", "/k", "echo from-page")
+                : Shell.of("test", "Test", "sh", "-c", "echo from-page; sleep 60");
+        Shell fromJava = windows ? Shell.of("java", "Java", "cmd.exe", "/d", "/k", "echo from-java")
+                : Shell.of("java", "Java", "sh", "-c", "echo from-java; sleep 60");
+        Terminals terminals = fx(() -> view.page().enableTerminals(TerminalOptions.defaults().withShells(fromPage)));
+        fx(() -> view.page().loadResources(path -> files.containsKey(path) ? files.get(path).getBytes() : null));
+        assertEquals("open", next("open"));
+        Terminal terminal = terminals.open(fromJava);
+        assertEquals("both", next("both"));
+
+        fx(() -> view.dispose());
+        terminal.exit().get(30, TimeUnit.SECONDS);
+        waitFor("every terminal to end with its view", 20_000, () -> terminals.running().isEmpty());
     }
 
     @Test

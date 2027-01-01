@@ -59,6 +59,48 @@ class LinuxTerminalTest extends TerminalContract {
         return "tick=2";
     }
 
+    @Override
+    protected String listCommand() {
+        return "ls";
+    }
+
+    @Test
+    void theShellsOfThisMachineStartAndEnd() throws Exception {
+        for (Shell shell : LinuxTerminals.backend().shells()) {
+            var pty = LinuxTerminals.backend().start(shell.command(), Path.of(System.getProperty("user.home")),
+                    System.getenv(), 80, 24);
+            ByteArrayOutputStream output = new ByteArrayOutputStream();
+            Thread reader = Thread.ofPlatform().start(() -> {
+                byte[] buffer = new byte[4096];
+                try {
+                    for (int n; (n = pty.read(buffer)) >= 0; ) {
+                        output.write(buffer, 0, n);
+                        if (new String(buffer, 0, n, StandardCharsets.UTF_8).contains("\u001b[c")) {
+                            pty.write("\u001b[?1;2c".getBytes(StandardCharsets.US_ASCII)); // what xterm.js answers
+                        }
+                    }
+                } catch (java.io.IOException e) {
+                    throw new AssertionError(e);
+                }
+            });
+            Thread.sleep(500); // some shells drop what is typed before they are ready
+            pty.write("exit 4\r".getBytes(StandardCharsets.UTF_8));
+            Thread timeout = Thread.ofPlatform().daemon().start(() -> {
+                try {
+                    Thread.sleep(30_000);
+                    pty.kill();
+                } catch (InterruptedException e) {
+                    // it ended in time
+                }
+            });
+            int code = pty.waitFor();
+            timeout.interrupt();
+            reader.join(10_000);
+            pty.release();
+            assertEquals(4, code, shell.id() + " printed: " + output.toString(StandardCharsets.UTF_8));
+        }
+    }
+
     @Test
     void theUsersShellComesFirstAndOnlyRealShellsAreListed() {
         List<String> ids = LinuxTerminals.shells("/bin/bash",

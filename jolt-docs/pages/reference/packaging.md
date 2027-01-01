@@ -69,7 +69,8 @@ swaps them in while nothing is running, and starts the new version. It replaces 
 just that jar.
 
 It works with any Java app, and it fits Jolt especially well: the launcher that shows "checking, downloading 42%" can be a small Jolt window, and a
-Jolt app can tell jpack the moment its window is on screen. [Read how jpack and Jolt fit together](https://jolt.williamsolari.com/jpack).
+Jolt app can tell jpack the moment its window is on screen. [Read how jpack and Jolt fit together](https://jolt.williamsolari.com/jpack/docs/jolt); every setting and
+method is in the [jpack documentation](https://jolt.williamsolari.com/jpack/docs/getting-started).
 
 If you start the app from a Jolt launcher, the app tells jpack when it is up:
 

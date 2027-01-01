@@ -2,6 +2,7 @@ package io.github.b077as.jolt.contract;
 
 import io.github.b077as.jolt.AppResources;
 import io.github.b077as.jolt.Application;
+import io.github.b077as.jolt.JoltException;
 import io.github.b077as.jolt.Shell;
 import io.github.b077as.jolt.Terminal;
 import io.github.b077as.jolt.TerminalOptions;
@@ -19,12 +20,15 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BooleanSupplier;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -55,6 +59,9 @@ public abstract class TerminalContract {
 
     protected abstract String endlessMark();
 
+/** A command that lists the files of the folder the shell is in. */
+protected abstract String listCommand();
+
     private static final String PAGE = """
             <!DOCTYPE html><meta charset="utf-8"><title>terminals</title><script src="test.js"></script>
             """;
@@ -63,13 +70,18 @@ public abstract class TerminalContract {
             window.fake = (cols, rows) => {
               const decoder = new TextDecoder();
               const t = {
-                cols, rows, text: '',
-                onData: (cb) => { t.type = cb; return { dispose() {} }; },
+                cols, rows, text: '', asked: [],
+                onData: (cb) => { t.type = cb; return { dispose() { t.type = null; } }; },
                 onResize: (cb) => { t.sized = cb; return { dispose() {} }; },
-                write: (data, done) => {
-                  if (typeof data !== 'string') t.text += decoder.decode(data, { stream: true });
-                  if (done) setTimeout(done, 0);
-                },
+                // like xterm.js, one piece after the other and later; "ASKED" stands for a question it answers if it is listening
+                write: (data, done) => setTimeout(() => {
+                  if (typeof data !== 'string') {
+                    const piece = decoder.decode(data, { stream: true });
+                    t.text += piece;
+                    if (piece.includes('ASKED')) t.asked.push(!!t.type);
+                  }
+                  if (done) done();
+                }, 0),
               };
               return t;
             };
@@ -149,7 +161,7 @@ public abstract class TerminalContract {
             await("term.text.includes(" + quote(text) + ")");
         }
 
-        private static String quote(String s) {
+        static String quote(String s) {
             return "\"" + s.replace("\\", "\\\\").replace("\"", "\\\"").replace("\r", "\\r").replace("\u0003", "\\u0003") + "\"";
         }
     }
@@ -337,6 +349,115 @@ public abstract class TerminalContract {
             driver.open("test");
             driver.type(addCommand(111111, 222222) + "\r");
             driver.sees("333333");
+        });
+    }
+
+    @Test
+    public void aTerminalCanMoveToAnotherView() {
+        withTerminals(options(), driver -> {
+            driver.loaded();
+            driver.open("test");
+            driver.type("echo ASKED\r");
+            driver.await("term.asked.includes(true)");
+// twice: the line as typed and what it prints, both shown to this view before it lets go
+driver.await("term.text.split('ASKED').length > 2");
+Thread.sleep(500);
+            driver.eval("try { session.attach(fake(80, 24)); } catch (e) { failures.push(e.message); }");
+            driver.await("failures.length === 1 && failures[0].includes('detach()')");
+
+            driver.eval("window.first = term; session.detach()");
+            driver.terminals.running().getFirst().write(addCommand(123456, 654321) + "\r");
+            Thread.sleep(500);
+            driver.eval("window.term = fake(100, 30); session.attach(term)");
+            driver.sees("ASKED"); // what was shown before
+            driver.sees("777777"); // what was printed while there was no view
+            // the pieces shown again came before this view was listening; what is printed from then on, it hears
+driver.await("term.asked.length >= first.asked.length");
+assertEquals("false", driver.value("term.asked.slice(0, first.asked.length).includes(true)"),
+        "an old question would have been answered again");
+            assertEquals("false", driver.value("first.text.includes('777777')"));
+
+            driver.await("term.type");
+            driver.type(addCommand(111111, 222222) + "\r");
+            driver.sees("333333");
+            driver.type("exit 0\r");
+            driver.await("exits.length === 1");
+        });
+    }
+
+    @Test
+    public void aTerminalStartsInTheFolderItIsGiven() throws Exception {
+        Path folder = Files.createTempDirectory("jolt-here-");
+        Files.writeString(folder.resolve("marker-of-here.txt"), "");
+        String open = "jolt.terminal.open('test', { directory: %s }).then(show, (e) => failures.push(e.message))";
+        String here = Driver.quote(folder.toString());
+
+        withTerminals(options(), driver -> {
+            ByteArrayOutputStream output = new ByteArrayOutputStream();
+            Terminal terminal = driver.terminals.open(interactive(), folder);
+            terminal.onOutput(bytes -> {
+                synchronized (output) {
+                    output.writeBytes(bytes);
+                }
+            });
+            terminal.write(listCommand() + "\r");
+            waitFor("the marker file in the list", () -> {
+                synchronized (output) {
+                    return output.toString(StandardCharsets.UTF_8).contains("marker-of-here");
+                }
+            });
+            assertThrows(JoltException.class, () -> driver.terminals.open(interactive(), folder.resolve("missing")));
+
+            driver.loaded();
+            driver.eval(open.formatted(here));
+            driver.await("failures[0] === 'this window does not let the page choose the folder'");
+        });
+
+        withTerminals(options().withDirectoriesFromPage(), driver -> {
+            driver.loaded();
+            driver.eval("window.term = null; " + open.formatted(here));
+            driver.await("window.term");
+            driver.type(listCommand() + "\r");
+            driver.sees("marker-of-here");
+
+            int expected = 0;
+            for (String refused : List.of(folder.resolve("missing").toString(), ".", "//server/share")) {
+                driver.eval(open.formatted(Driver.quote(refused)));
+                driver.await("failures[" + expected++ + "] === 'there is no such folder'");
+            }
+            assertEquals(1, driver.terminals.running().size());
+        });
+    }
+
+    @Test
+    public void javaHearsOfEveryTerminal() {
+        withTerminals(options(), driver -> {
+            List<Terminal> heard = new CopyOnWriteArrayList<>();
+            ByteArrayOutputStream first = new ByteArrayOutputStream();
+            driver.terminals.onOpen(terminal -> {
+                throw new IllegalStateException("a listener that fails does not stop the others");
+            });
+            driver.terminals.onOpen(terminal -> {
+                heard.add(terminal);
+                if (heard.size() == 1) {
+                    terminal.onOutput(bytes -> {
+                        synchronized (first) {
+                            first.writeBytes(bytes);
+                        }
+                    });
+                }
+            });
+            Terminal mine = driver.terminals.open(printsAndExits("jolt-heard", 0));
+            assertSame(mine, heard.getFirst());
+            mine.exit().get(30, TimeUnit.SECONDS);
+            synchronized (first) {
+                assertTrue(first.toString(StandardCharsets.UTF_8).contains("jolt-heard"));
+            }
+
+            driver.loaded();
+            driver.eval("jolt.terminal.open('test')");
+            waitFor("the terminal the page opened", () -> heard.size() == 2);
+            assertEquals("test", heard.get(1).shell().id());
         });
     }
 

@@ -61,6 +61,11 @@ class WindowsTerminalTest extends TerminalContract {
         return "TTL=";
     }
 
+    @Override
+    protected String listCommand() {
+        return "dir /b";
+    }
+
     @Test
     void theShellsOfThisMachineStartAndEnd() throws Exception {
         List<Shell> shells = WindowsTerminals.backend().shells();

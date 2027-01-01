@@ -14,7 +14,9 @@ The latest version is the one on [Maven Central](https://central.sonatype.com/ar
   Windows, the user's shell, bash, zsh and fish on Linux. Java can start programs in a terminal too, for a Run button. Built on ConPTY and
   Linux pseudo-terminals through FFM, with no new dependency. Off until enabled; the page picks a shell by id and never sends a command line.
   Closing the terminal, the window or reloading the page ends the shell and what it started, and a page that cannot keep up makes the
-  program wait.
+  program wait. A terminal can start in a folder of its own (`terminals.open(shell, folder)`, and from the page once
+  `withDirectoriesFromPage()` allows it), a running session can move to another xterm.js view (`session.detach()`), Java hears of every
+  terminal with `onOpen`, and the TypeScript declarations include `jolt.terminal`. They work in a `JoltView` too.
 
 ### Fixed
 - **Linux: `minimize()` on a hidden window.** On Wayland the window appeared and took the focus instead of being minimized. On X11 it was

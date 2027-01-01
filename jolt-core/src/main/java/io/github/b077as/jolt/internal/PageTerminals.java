@@ -13,19 +13,23 @@ import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
+import java.util.stream.Collectors;
 
 /**
  * The terminals of one window and the Java half of {@code jolt.terminal}. They talk over a {@link BinaryChannel} (so the
@@ -77,6 +81,7 @@ public final class PageTerminals implements Terminals {
     private boolean closed;
     private List<Shell> shells;
     private volatile Path directory;
+    private final CopyOnWriteArrayList<Consumer<Terminal>> openListeners = new CopyOnWriteArrayList<>();
 
     PageTerminals(BinaryChannel channel, PtyBackend backend, TerminalOptions options, boolean windows, long goneMillis) {
         this.channel = channel;
@@ -144,18 +149,46 @@ public final class PageTerminals implements Terminals {
     @Override
     public Terminal open(Shell shell) {
         Objects.requireNonNull(shell, "shell");
+        return openForJava(shell, null);
+    }
+
+    @Override
+    public Terminal open(Shell shell, Path start) {
+        Objects.requireNonNull(shell, "shell");
+        Objects.requireNonNull(start, "directory");
+        return openForJava(shell, start);
+    }
+
+    @Override
+    public void onOpen(Consumer<Terminal> listener) {
+        openListeners.add(Objects.requireNonNull(listener, "listener"));
+    }
+
+    private Terminal openForJava(Shell shell, Path start) {
         Session session;
         synchronized (this) {
             if (closed) {
                 throw new IllegalStateException("the window is closed");
             }
-            session = start(shell, 80, 24, false);
+            session = start(shell, 80, 24, start);
             if (listening) {
                 session.show(frame(ATTACH, session.id, describe(shell)));
             }
         }
-        session.run();
+        run(session);
         return session;
+    }
+
+    /** Tells Java about a new terminal, then starts reading it. */
+    private void run(Session session) {
+        for (Consumer<Terminal> listener : openListeners) {
+            try {
+                listener.accept(session);
+            } catch (RuntimeException e) {
+                LOG.log(System.Logger.Level.ERROR, "a terminal listener failed", e);
+            }
+        }
+        session.run();
     }
 
     @Override
@@ -178,20 +211,35 @@ public final class PageTerminals implements Terminals {
         all.forEach(Session::close);
     }
 
-    /** Starts the program; the caller sends what it has to send and then calls {@link Session#run()}. */
-    private Session start(Shell shell, int columns, int rows, boolean fromPage) {
+    /**
+     * Starts the program; the caller sends what it has to send and then calls {@link #run(Session)}.
+     *
+     * @param requested the folder this terminal was asked to start in, or {@code null} for the window's
+     */
+    private Session start(Shell shell, int columns, int rows, Path requested) {
         Map<String, String> environment = new LinkedHashMap<>(System.getenv());
         put(environment, "TERM", "xterm-256color");
         put(environment, "COLORTERM", "truecolor");
         options.environment().forEach((k, v) -> put(environment, k, v));
         shell.environment().forEach((k, v) -> put(environment, k, v));
-        Path start = directory;
+        Path start = requested != null ? requested : directory;
         if (start == null || !Files.isDirectory(start)) {
+            if (requested != null) {
+                throw new JoltException("cannot start " + shell.name() + ": there is no folder " + requested);
+            }
             start = Path.of(System.getProperty("user.home"));
         }
         try {
             List<String> command = new ArrayList<>(shell.command());
-            command.set(0, Executables.find(command.getFirst(), environment, windows).toString());
+            Path program = Executables.find(command.getFirst(), environment, windows);
+            command.set(0, program.toString());
+            if (windows && program.getFileName().toString().equalsIgnoreCase("wsl.exe")) {
+                Set<String> added = new LinkedHashSet<>();
+                added.add("COLORTERM");
+                added.addAll(options.environment().keySet());
+                added.addAll(shell.environment().keySet());
+                shareWithWsl(environment, added);
+            }
             Pty pty = backend.start(command, start.toAbsolutePath(), environment, columns, rows);
             Session session = new Session(ids.incrementAndGet(), shell, pty);
             sessions.put(session.id, session);
@@ -199,6 +247,25 @@ public final class PageTerminals implements Terminals {
         } catch (IOException e) {
             throw new JoltException("cannot start " + shell.name() + ": " + e.getMessage(), e);
         }
+    }
+
+    /** A distribution of WSL gets the Windows variables that {@code WSLENV} names, and no others. */
+    private void shareWithWsl(Map<String, String> environment, Set<String> names) {
+        List<String> entries = new ArrayList<>();
+        environment.forEach((name, value) -> {
+            if (name.equalsIgnoreCase("WSLENV") && !value.isEmpty()) {
+                entries.addAll(List.of(value.split(":")));
+            }
+        });
+        Set<String> listed = entries.stream().map(e -> e.split("/", 2)[0]).collect(Collectors.toSet());
+        for (String name : names) {
+            // a Windows PATH would replace the one of Linux; the flag /u means "from Windows into WSL"
+            if (!name.equalsIgnoreCase("PATH") && !name.equalsIgnoreCase("WSLENV") && !listed.contains(name)
+                    && name.indexOf(':') < 0 && name.indexOf('/') < 0) {
+                entries.add(name + "/u");
+            }
+        }
+        put(environment, "WSLENV", String.join(":", entries));
     }
 
     /** Sets a variable; on Windows the name's case does not matter, so an existing one is replaced whatever its case. */
@@ -322,12 +389,31 @@ public final class PageTerminals implements Terminals {
     }
 
     private void openForPage(int request, ByteBuffer message) {
-        if (message.remaining() < 4) {
+        if (message.remaining() < 6) {
             return;
         }
         int columns = message.getShort() & 0xFFFF;
         int rows = message.getShort() & 0xFFFF;
-        String name = text(message);
+        int nameLength = message.getShort() & 0xFFFF;
+        if (nameLength > message.remaining()) {
+            return;
+        }
+        byte[] nameBytes = new byte[nameLength];
+        message.get(nameBytes);
+        String name = new String(nameBytes, StandardCharsets.UTF_8);
+        String folder = text(message);
+        Path requested = null;
+        if (!folder.isEmpty()) {
+            if (!options.directoriesFromPage()) {
+                fail(request, "this window does not let the page choose the folder");
+                return;
+            }
+            requested = localFolder(folder);
+            if (requested == null) {
+                fail(request, "there is no such folder");
+                return;
+            }
+        }
         Session session;
         try {
             synchronized (this) {
@@ -343,7 +429,7 @@ public final class PageTerminals implements Terminals {
                     fail(request, "too many terminals are open");
                     return;
                 }
-                session = start(shell, clamp(columns), clamp(rows), true);
+                session = start(shell, clamp(columns), clamp(rows), requested);
                 byte[] json = describe(shell);
                 session.show(frame(OPENED, request, ByteBuffer.allocate(4 + json.length).putInt(session.id).put(json).array()));
             }
@@ -352,7 +438,18 @@ public final class PageTerminals implements Terminals {
             fail(request, "the shell could not be started");
             return;
         }
-        session.run();
+        run(session);
+    }
+
+    /** The folder the page named, or {@code null} if it is not one of this computer. */
+    private static Path localFolder(String name) {
+        try {
+            Path folder = Path.of(name);
+            // checked before the file system is asked: a network path would send the user's credentials to its server
+            return ClipboardData.isLocalAbsolutePath(folder) && Files.isDirectory(folder) ? folder : null;
+        } catch (InvalidPathException e) {
+            return null;
+        }
     }
 
     private void fail(int request, String why) {

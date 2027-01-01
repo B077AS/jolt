@@ -74,19 +74,54 @@ TerminalOptions.defaults().withShells(python);        // only this one
 
 For tabs, open one session per tab, each with its own xterm.js `Terminal`. `session.close()` ends its shell.
 
+If your front end throws a view away and builds another, as frameworks do when a panel is closed and opened again, let go of the old one and
+attach the new one. The program keeps running, and the new view is shown the last 256 KB it printed:
+
+```js
+session.detach();              // before the old xterm.js terminal is disposed
+session.attach(anotherTerm);
+```
+
+While a session has no view its output waits, and after 512 KB the program waits too.
+
 | Page | What it does |
 |---|---|
 | `jolt.terminal.shells()` | The shells on offer. |
 | `jolt.terminal.open(id)` | Start one. Rejects if there is no such shell or too many are open. |
 | `session.attach(term)` | Connect an xterm.js terminal. |
+| `session.detach()` | Disconnect it, so that another can be attached. |
 | `session.write(text)`, `session.resize(cols, rows)` | Type into it, set its size. |
 | `session.onData(bytes => ...)` | Instead of `attach`, if you draw the output yourself. It gets a `Uint8Array`. |
 | `session.onExit(code => ...)`, `session.close()` | Its end. |
 | `jolt.terminal.onOpen(session => ...)` | A terminal that Java started, see below. |
 
+<a id="folder"></a>
+
+## 3. Where a terminal starts
+
+New terminals start in the folder of `TerminalOptions.withDirectory`, which `terminals.setDirectory(folder)` changes later. One terminal can
+start elsewhere. From Java:
+
+```java
+terminals.open(terminals.shells().getFirst(), project.resolve("web"));   // it appears in the page, see below
+```
+
+The page can choose the folder too, for an "Open terminal here" in your file tree, once you allow it:
+
+```java
+window.enableTerminals(TerminalOptions.defaults().withDirectoriesFromPage());
+```
+
+```js
+const session = await jolt.terminal.open("pwsh", { directory: "C:\\code\\site" });
+```
+
+The folder must exist on this computer and be given in full. Network shares are refused. `open()` without an id takes the default shell:
+`open(null, { directory })`.
+
 <a id="java"></a>
 
-## 3. Start one from Java
+## 4. Start one from Java
 
 A Run button should show its output in a terminal. `enableTerminals` returns a `Terminals` for that:
 
@@ -109,9 +144,17 @@ jolt.terminal.onOpen((session) => {
 A terminal started before the page listens waits for it, with the last 256 KB of what it printed. On the Java side, `Terminal` also has
 `write`, `resize`, `onOutput`, `processId` and `close`, and `Terminals` has `running()` and `setDirectory(folder)`.
 
+Java also hears of every terminal that starts, including those the page opens, for a log or a "still running" question before closing:
+
+```java
+terminals.onOpen(terminal -> terminal.exit().thenAccept(code -> log.info(terminal.shell().name() + " ended: " + code)));
+```
+
+With TypeScript, the file that [`rpc.writeTypeScript`](../start/rpc.md#typescript) writes declares `jolt.terminal` as well.
+
 <a id="security"></a>
 
-## 4. Security
+## 5. Security
 
 > [!NOTE]
 > **A script in a window with terminals can run anything the user can.** Enable terminals only for windows that never run content you did
@@ -121,6 +164,8 @@ A terminal started before the page listens waits for it, with the last 256 KB of
 - A window has no terminal unless you call `enableTerminals`.
 - Only pages that your [SecurityPolicy](../reference/security.md) trusts can reach it.
 - The page picks a shell by id. It cannot send a command line to start, and it is not told where programs are.
+- The page cannot choose the folder unless you call `withDirectoriesFromPage()`. Think twice if you offer only a program that acts on the folder
+  it starts in, such as a build: the page then chooses what it builds.
 - A program given without a folder is looked up in `PATH` only, never in the current folder.
 - The page has at most 16 terminals at once (`withMaxTerminals`).
 
@@ -128,17 +173,19 @@ These limit who can open a terminal. They cannot limit what is typed into one th
 
 <a id="behaviour"></a>
 
-## 5. Behaviour
+## 6. Behaviour
 
 - **Closing** a terminal, closing its window or reloading the page ends the shell and what it started.
 - A shell that ends by itself leaves its background programs running, as in any terminal.
 - **Output the page has not drawn is limited** to 512 KB per terminal. Beyond that the program waits, so `yes` or a huge file cannot fill the
   memory, and <kbd>Ctrl</kbd>+<kbd>C</kbd> stays responsive. This includes a session that is never attached.
 - Every terminal gets `TERM=xterm-256color` and the application's environment. `withEnvironment` changes it.
+- A WSL shell is a different system: it gets the variables you add with `withEnvironment` (through `WSLENV`), not the rest of Windows', and never
+  the `PATH`.
 
 <a id="platforms"></a>
 
-## 6. Platforms
+## 7. Platforms
 
 - **Windows** 10 version 1809 or later (ConPTY).
 - **Linux** with glibc 2.29 or later. Load the page with `loadResources`, as for any [channel](../serving/channels.md).

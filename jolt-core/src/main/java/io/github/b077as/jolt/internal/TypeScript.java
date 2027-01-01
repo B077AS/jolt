@@ -120,16 +120,56 @@ public final class TypeScript {
         out.append("export interface JoltStreamOptions {\n  signal?: AbortSignal;\n}\n\n");
         out.append("/** The arguments after the method: the parameters may be left out when the method takes none (or accepts nothing). */\n");
         out.append("export type JoltArgs<P, O> = [void] extends [P] ? [params?: P, options?: O] : [params: P, options?: O];\n\n");
+        out.append(TERMINALS);
         out.append("export interface Jolt {\n");
         out.append("  call<M extends keyof JoltMethods>(method: M, ...args: JoltArgs<JoltMethods[M][\"params\"], JoltCallOptions>): Promise<JoltMethods[M][\"result\"]>;\n");
         out.append("  stream<M extends keyof JoltStreams>(method: M, ...args: JoltArgs<JoltStreams[M][\"params\"], JoltStreamOptions>): AsyncIterableIterator<JoltStreams[M][\"item\"]>;\n");
         out.append("  onEvent<T = unknown>(name: string, callback: (data: T) => void): () => void;\n");
         out.append("  postMessage(message: string): void;\n");
         out.append("  onMessage(callback: (message: string) => void): () => void;\n");
+        out.append("  /** There once Java has called window.enableTerminals(). */\n");
+        out.append("  terminal: JoltTerminals;\n");
         out.append("}\n\n");
         out.append("declare global {\n  interface Window {\n    jolt: Jolt;\n  }\n}\n");
         return out.toString();
     }
+
+    /** {@code jolt.terminal}: the same for every application, so it is written whether or not the window enables terminals. */
+    private static final String TERMINALS = """
+            export interface JoltShell {
+              readonly id: string;
+              readonly name: string;
+            }
+
+            /** What attach needs of a terminal view; a Terminal of xterm.js is one. */
+            export interface JoltTerminalView {
+              readonly cols: number;
+              readonly rows: number;
+              write(data: string | Uint8Array, callback?: () => void): void;
+              onData(listener: (data: string) => void): { dispose(): void };
+              onBinary?(listener: (data: string) => void): { dispose(): void };
+              onResize(listener: (size: { cols: number; rows: number }) => void): { dispose(): void };
+            }
+
+            export interface JoltTerminalSession {
+              readonly shell: JoltShell;
+              write(data: string | ArrayBuffer | Uint8Array): void;
+              resize(cols: number, rows: number): void;
+              attach(view: JoltTerminalView): JoltTerminalSession;
+              onData(listener: (bytes: Uint8Array) => void): JoltTerminalSession;
+              /** Lets go of the view or listener, so that another can take over. */
+              detach(): void;
+              onExit(listener: (code: number) => void): () => void;
+              close(): void;
+            }
+
+            export interface JoltTerminals {
+              shells(): Promise<JoltShell[]>;
+              open(shell?: string | JoltShell, options?: { cols?: number; rows?: number; directory?: string }): Promise<JoltTerminalSession>;
+              onOpen(listener: (session: JoltTerminalSession) => void): () => void;
+            }
+
+            """;
 
     // ---------------------------------------------------------------- methods
 
