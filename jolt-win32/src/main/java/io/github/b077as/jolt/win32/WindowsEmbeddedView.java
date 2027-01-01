@@ -63,7 +63,7 @@ import static java.lang.foreign.ValueLayout.JAVA_LONG;
  *
  * <p>Page-level methods can be called from any thread; everything else runs on the UI thread of the {@link EmbeddingHost}.
  */
-final class WindowsEmbeddedView implements EmbeddedView, NativeResourceHost {
+final class WindowsEmbeddedView implements EmbeddedView, NativeResourceHost, io.github.b077as.jolt.internal.NativeTerminalHost {
 
     private static final System.Logger LOG = System.getLogger("io.github.b077as.jolt.win32");
 
@@ -1485,5 +1485,10 @@ final class WindowsEmbeddedView implements EmbeddedView, NativeResourceHost {
                 LOG.log(System.Logger.Level.ERROR, "onClosed listener failed", e);
             }
         }
+    }
+
+    @Override
+    public io.github.b077as.jolt.internal.PtyBackend ptyBackend() {
+        return WindowsTerminals.backend();
     }
 }

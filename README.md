@@ -168,6 +168,7 @@ annotated controllers and generated TypeScript types (`rpc.writeTypeScript`).
 | --- | --- |
 | Serve a multi-file frontend, answer requests from Java (forms, htmx, `fetch`), handle uploads | `window.loadResources`, `Router` |
 | Send binary data between the page and Java | `window.openChannel` |
+| Put a terminal in the window (PowerShell, Git Bash, bash, zsh), drawn by xterm.js | `window.enableTerminals`, `jolt.terminal` |
 | Set the window's size and position, or go frameless with a custom title bar | `WindowOptions` |
 | Pick files, accept dropped files, show notifications, open more windows | `window.dialogs()`, `onFileDrop`, `app.notify`, `enableOpenWindow` |
 | Add a tray icon, a menu bar, a context menu, a global hotkey | `app.createTray`, `setMenuBar`, `setContextMenu`, `app.registerHotkey` |

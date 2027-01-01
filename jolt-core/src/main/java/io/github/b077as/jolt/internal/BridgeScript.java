@@ -93,6 +93,21 @@ public final class BridgeScript {
                         if (!r) throw new Error("jolt.onEvent is not enabled: attach an Rpc to the Java window (Rpc.create().attach(window))");
                         return r.onEvent(name, callback);
                       },
+                      terminal: Object.freeze({
+                        shells: () => {
+                          const t = window.__joltTerminal;
+                          return t ? t.shells() : Promise.reject(new Error("terminals are not enabled: call enableTerminals() on the Java window"));
+                        },
+                        open: (shell, options) => {
+                          const t = window.__joltTerminal;
+                          return t ? t.open(shell, options) : Promise.reject(new Error("terminals are not enabled: call enableTerminals() on the Java window"));
+                        },
+                        onOpen: (callback) => {
+                          const t = window.__joltTerminal;
+                          if (!t) throw new Error("terminals are not enabled: call enableTerminals() on the Java window");
+                          return t.onOpen(callback);
+                        },
+                      }),
                       channel: (name, options) => {
                         const open = window.__joltChannelFactory;
                         if (!open) throw new Error("no binary channel: call openChannel(name) on the Java side before the page loads");

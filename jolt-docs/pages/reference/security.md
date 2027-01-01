@@ -35,6 +35,7 @@ calling your Java functions.
 | New windows | `window.open` and `target=_blank` are refused | `withBlockNewWindows` |
 | Permissions | Camera, microphone, location and similar are denied | `withDenyPermissions`; allow the microphone or camera for your own pages with `withGrantedPermissions` (section 4) |
 | Bridge in frames | `window.jolt` exists only in the top-level page | `withBridgeInSubframes` |
+| Terminals | No page can run a shell | [`enableTerminals`](../desktop/terminal.md#security) turns them on for one window |
 | Downloads (0.5.1) | Refused unless the window has an [`onDownload`](../desktop/downloads.md) handler | `withBlockDownloads` |
 | Content-Security-Policy (0.5.1) | Your pages load nothing from other hosts; with `loadResources`, no inline scripts either (section 5) | `withCspSource`, `withContentSecurityPolicy` |
 

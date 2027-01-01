@@ -6,6 +6,16 @@ this file says when they do.
 
 The latest version is the one on [Maven Central](https://central.sonatype.com/artifact/io.github.b077as/jolt-core).
 
+## Unreleased
+
+### Added
+- **Terminals inside your window.** `WebWindow.enableTerminals()` lets the page run the system's shells in a real pseudo-terminal
+  (`jolt.terminal.open()`, then `session.attach(term)` with [xterm.js](https://xtermjs.org)): PowerShell, Command Prompt, Git Bash and WSL on
+  Windows, the user's shell, bash, zsh and fish on Linux. Java can start programs in a terminal too, for a Run button. Built on ConPTY and
+  Linux pseudo-terminals through FFM, with no new dependency. Off until enabled; the page picks a shell by id and never sends a command line.
+  Closing the terminal, the window or reloading the page ends the shell and what it started, and a page that cannot keep up makes the
+  program wait.
+
 ## 0.6.1 - 2026-12-31
 
 ### Added

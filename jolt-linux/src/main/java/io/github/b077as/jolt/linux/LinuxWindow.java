@@ -67,7 +67,8 @@ import java.util.function.Supplier;
  * <p>Public methods may be called from any thread; they hop to the UI thread. Unlike WebView2, WebKitGTK creates
  * the web view synchronously, so the window is ready as soon as the constructor returns.
  */
-final class LinuxWindow implements WebWindow, NativeResourceHost, NativeDialogHost, NativeFileDragHost, FrameProtocol.Host, EmbeddedView {
+final class LinuxWindow implements WebWindow, NativeResourceHost, NativeDialogHost, NativeFileDragHost, FrameProtocol.Host, EmbeddedView,
+        io.github.b077as.jolt.internal.NativeTerminalHost {
 
     private static final System.Logger LOG = System.getLogger("io.github.b077as.jolt.linux");
     /** Name of the {@code window.webkit.messageHandlers.<name>} channel; must match the bridge script. */
@@ -1666,5 +1667,10 @@ final class LinuxWindow implements WebWindow, NativeResourceHost, NativeDialogHo
                 LOG.log(System.Logger.Level.ERROR, "onClosed listener failed", e);
             }
         }
+    }
+
+    @Override
+    public io.github.b077as.jolt.internal.PtyBackend ptyBackend() {
+        return LinuxTerminals.backend();
     }
 }

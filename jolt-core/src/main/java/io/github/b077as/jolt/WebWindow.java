@@ -352,6 +352,34 @@ public interface WebWindow {
         eval("window.print()").exceptionally(t -> null);
     }
 
+    /** {@link #enableTerminals(TerminalOptions)} with {@link TerminalOptions#defaults()}. */
+    default Terminals enableTerminals() {
+        return enableTerminals(TerminalOptions.defaults());
+    }
+
+    /**
+     * Lets the pages of this window run terminals: the system's shells, or any console program, in a pseudo-terminal, with
+     * {@code jolt.terminal}. Draw them with <a href="https://xtermjs.org">xterm.js</a>. Enable it before the page loads; a second
+     * call returns the same {@link Terminals} and keeps the first options.
+     *
+     * <pre>{@code
+     * const term = new Terminal();                        // xterm.js
+     * term.open(element);
+     * const session = await jolt.terminal.open();         // or open('cmd'), see jolt.terminal.shells()
+     * session.attach(term);
+     * session.onExit((code) => console.log(code));
+     * }</pre>
+     *
+     * <p><strong>A script in such a page can run anything the user can.</strong> Only pages whose origin the
+     * {@link SecurityPolicy} trusts reach a terminal, and they choose a shell by id, never a command; but once a terminal is open
+     * any script in the page can type into it. Enable this only for windows that never run content you did not write.
+     *
+     * @throws UnsupportedOperationException if this window's platform has no terminals
+     */
+    default Terminals enableTerminals(TerminalOptions options) {
+        return io.github.b077as.jolt.internal.PageTerminals.enable(this, options);
+    }
+
     /** Opens a {@link BinaryChannel} with the default {@link ChannelOptions}. */
     default BinaryChannel openChannel(String name) {
         return openChannel(name, ChannelOptions.defaults());
