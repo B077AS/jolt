@@ -2066,7 +2066,9 @@ public abstract class WebWindowContract {
 
     @Test
     public void microphoneAccessIsRefusedUnlessThePolicyGrantsIt() {
-        assertEquals("NotAllowedError", microphoneOutcome(SecurityPolicy.standard()));
+        String refused = microphoneOutcome(SecurityPolicy.standard());
+        assumeMicrophone(refused);
+        assertEquals("NotAllowedError", refused);
         // CAMERA is not MICROPHONE
         assertEquals("NotAllowedError", microphoneOutcome(SecurityPolicy.standard().withGrantedPermissions(Permission.CAMERA)));
     }
@@ -2075,6 +2077,7 @@ public abstract class WebWindowContract {
     public void grantedMicrophoneAccessReachesTheDeviceLayer() {
         // A machine without a microphone answers NotFoundError; one with it succeeds. Either way the permission was given.
         String outcome = microphoneOutcome(SecurityPolicy.standard().withGrantedPermissions(Permission.MICROPHONE));
+        assumeMicrophone(outcome);
         assertTrue(outcome.equals("ok") || outcome.equals("NotFoundError") || outcome.equals("NotReadableError"),
                 "getUserMedia was refused or failed unexpectedly: " + outcome);
     }
@@ -2084,6 +2087,11 @@ public abstract class WebWindowContract {
         SecurityPolicy policy = SecurityPolicy.standard().withGrantedPermissions(Permission.MICROPHONE);
         assertFalse(policy.grants("https://example.com/", Permission.MICROPHONE));
         assertTrue(policy.grants("https://jolt.localhost/index.html", Permission.MICROPHONE));
+    }
+
+    /** WebKitGTK answers this, before any question of permission, where there is no audio input at all. */
+    private static void assumeMicrophone(String outcome) {
+        org.junit.jupiter.api.Assumptions.assumeFalse(outcome.equals("OverconstrainedError"), "no microphone here");
     }
 
     private static String microphoneOutcome(SecurityPolicy policy) {

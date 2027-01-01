@@ -2,6 +2,8 @@ package io.github.b077as.jolt.win32;
 
 import io.github.b077as.jolt.Notification;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledOnOs;
+import org.junit.jupiter.api.condition.OS;
 import org.w3c.dom.Document;
 import org.w3c.dom.Element;
 import org.w3c.dom.NodeList;
@@ -13,6 +15,7 @@ import java.nio.charset.StandardCharsets;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
 /** The XML handed to Windows must be well-formed whatever the text contains, or the toast is not shown at all. */
+@EnabledOnOs(OS.WINDOWS)
 class WindowsToastXmlTest {
 
     private static Document parse(String xml) throws Exception {

@@ -58,9 +58,12 @@ class SingleInstanceTest {
             SingleInstance other = SingleInstance.acquire(options(), List.of("launch-" + i), a -> { });
             assertFalse(other.isPrimary());
         }
+        // each launch is reported on a thread of its own, so they may arrive in any order
+        java.util.Set<List<String>> reported = new java.util.HashSet<>();
         for (int i = 0; i < 3; i++) {
-            assertEquals(List.of("launch-" + i), received.poll(10, TimeUnit.SECONDS));
+            reported.add(received.poll(10, TimeUnit.SECONDS));
         }
+        assertEquals(java.util.Set.of(List.of("launch-0"), List.of("launch-1"), List.of("launch-2")), reported);
         first.close();
         try (SingleInstance next = SingleInstance.acquire(options(), List.of(), a -> { })) {
             assertTrue(next.isPrimary(), "the lock and the socket must be free again after close");
