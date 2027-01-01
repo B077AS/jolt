@@ -39,6 +39,7 @@ import io.github.b077as.jolt.internal.PageFileDrop;
 import io.github.b077as.jolt.internal.NativeResourceHost;
 import io.github.b077as.jolt.internal.ResourceService;
 import io.github.b077as.jolt.internal.SecurityGuard;
+import io.github.b077as.jolt.internal.ChannelServers;
 import io.github.b077as.jolt.internal.HtmlPolicy;
 import io.github.b077as.jolt.internal.WindowEvents;
 import io.github.b077as.jolt.spi.EmbeddedView;
@@ -296,7 +297,7 @@ final class LinuxWindow implements WebWindow, NativeResourceHost, NativeDialogHo
         app.dispatch(() -> {
             if (!destroyed) {
                 // load_html has no response headers, so the Content-Security-Policy goes into the document
-                loadedHtml = HtmlPolicy.inject(html, guard.policy().htmlContentSecurityPolicy());
+                loadedHtml = HtmlPolicy.inject(html, ChannelServers.policyFor(this, guard.policy().htmlContentSecurityPolicy()));
                 showLoadedHtml(SecurityPolicy.APP_ORIGIN + "/");
             }
         });

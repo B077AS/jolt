@@ -17,6 +17,8 @@ import java.util.regex.Pattern;
 public final class Csp {
 
     private static final String NONE = "'none'";
+    /** The source in Jolt's default policy that lets a page connect to its channels, whose port is not known when it is written. */
+    private static final String ANY_LOCAL_PORT = "ws://127.0.0.1:*";
     private static final Pattern DIRECTIVE = Pattern.compile("[A-Za-z][A-Za-z-]*");
     /** What a source may not hold: it would end the source, the directive or the policy. */
     private static final Pattern BAD_SOURCE = Pattern.compile("[^\\x21-\\x7E]|[;,]");
@@ -91,6 +93,27 @@ public final class Csp {
         }
         directives.put(name, result);
         return write(directives);
+    }
+
+    /**
+     * {@code policy} with the source for every port of this machine narrowed to {@code port}, the one a window's channels are
+     * on. {@code null} stays {@code null}, and a policy without that source stays as it is.
+     */
+    public static String narrowedTo(String policy, int port) {
+        if (policy == null || !policy.contains(ANY_LOCAL_PORT)) {
+            return policy;
+        }
+        Map<String, List<String>> directives = parse(policy);
+        boolean changed = false;
+        for (List<String> sources : directives.values()) {
+            for (int i = 0; i < sources.size(); i++) {
+                if (sources.get(i).equals(ANY_LOCAL_PORT)) {
+                    sources.set(i, "ws://127.0.0.1:" + port);
+                    changed = true;
+                }
+            }
+        }
+        return changed ? write(directives) : policy;
     }
 
     /** Whether a page under {@code policy} may connect to a {@link io.github.b077as.jolt.BinaryChannel}. */

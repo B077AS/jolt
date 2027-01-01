@@ -154,15 +154,25 @@ window.setSecurity(window.security().withContentSecurityPolicy(null));       // 
 ### The 127.0.0.1 source
 
 Both policies allow `ws://127.0.0.1:*`, which [binary channels](../serving/channels.md) need. Pop-out windows (`enableOpenWindow`, `jolt.broadcast`),
-`jolt.saveAs` and `jolt.notify` are channels too. If your app uses none of these, take the source out:
+`jolt.saveAs` and `jolt.notify` are channels too, and so are terminals.
+
+Once a window has a channel, the documents served to it name **that channel's port** instead of `*`, so the page cannot reach other servers on
+this computer. A document loaded before the window's first channel keeps the `*`, so that a channel opened later still works: enable what you use
+before loading the page. A local server of your own that the page connects to has to be named by its port:
+
+```java
+window.setSecurity(window.security().withCspSource("connect-src", "ws://127.0.0.1:8080"));
+```
+
+If your app uses none of these features, take the source out:
 
 ```java
 window.setSecurity(window.security().withoutCspSource("connect-src", "ws://127.0.0.1:*"));
 ```
 
 - Since 0.5.2, opening a channel under a policy that refuses it logs a warning.
-- **On Linux** that source also lets a page send plain HTTP requests to servers on `127.0.0.1`, because the CSP standard matches `http:` with a `ws:`
-  source and WebKit follows it. WebView2 refuses them.
+- **On Linux** that source also lets a page send plain HTTP requests to the same address, because the CSP standard matches `http:` with a `ws:`
+  source and WebKit follows it. WebView2 refuses them. With the `*` still in place that is every server on `127.0.0.1`.
 
 <a id="rules"></a>
 

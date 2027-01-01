@@ -6,6 +6,7 @@ import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -66,6 +67,21 @@ class CspTest {
         assertFalse(Csp.allowsChannel("default-src ws:; connect-src 'self'"));
         assertTrue(Csp.allowsChannel(SecurityPolicy.DEFAULT_APP_CSP));
         assertTrue(Csp.allowsChannel(SecurityPolicy.DEFAULT_HTML_CSP));
+    }
+
+    @Test
+    void theSourceForEveryLocalPortIsNarrowedToTheChannelsPort() {
+        String narrowed = Csp.narrowedTo(SecurityPolicy.DEFAULT_APP_CSP, 51234);
+        assertTrue(narrowed.contains("connect-src 'self' data: blob: ws://127.0.0.1:51234;"), narrowed);
+        assertFalse(narrowed.contains("127.0.0.1:*"), narrowed);
+        assertEquals(SecurityPolicy.DEFAULT_APP_CSP, narrowed.replace(":51234", ":*"), "the rest is untouched");
+        assertTrue(Csp.allowsChannel(narrowed));
+
+        assertEquals("default-src 'self' ws://127.0.0.1:7", Csp.narrowedTo("default-src 'self' ws://127.0.0.1:*", 7));
+        assertNull(Csp.narrowedTo(null, 7));
+        // what an application wrote itself for its own servers is not touched
+        String own = "connect-src ws://127.0.0.1:8080 ws://localhost:*";
+        assertSame(own, Csp.narrowedTo(own, 7));
     }
 
     @Test

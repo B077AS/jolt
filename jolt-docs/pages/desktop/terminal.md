@@ -182,6 +182,8 @@ These limit who can open a terminal. They cannot limit what is typed into one th
 - Every terminal gets `TERM=xterm-256color` and the application's environment. `withEnvironment` changes it.
 - A WSL shell is a different system: it gets the variables you add with `withEnvironment` (through `WSLENV`), not the rest of Windows', and never
   the `PATH`.
+- **Git Bash** sometimes loses the first character typed after the terminal was resized (`cho` instead of `echo`). It takes bash's own line editing
+  (nothing is lost with `--noediting`); PowerShell and Command Prompt are not affected.
 
 <a id="platforms"></a>
 

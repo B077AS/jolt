@@ -25,6 +25,7 @@ import io.github.b077as.jolt.internal.FileDragProtocol;
 import io.github.b077as.jolt.internal.FileDropProtocol;
 import io.github.b077as.jolt.internal.FrameProtocol;
 import io.github.b077as.jolt.internal.FrameScript;
+import io.github.b077as.jolt.internal.ChannelServers;
 import io.github.b077as.jolt.internal.Icons;
 import io.github.b077as.jolt.internal.NativeDialogHost;
 import io.github.b077as.jolt.internal.NativeFileDragHost;
@@ -2311,7 +2312,7 @@ public CompletableFuture<String> eval(String script) {
         served.put(path, html.getBytes(StandardCharsets.UTF_8));
         htmlDocument = path;
         htmlAlias = null;
-        servedPolicy = guard.policy().htmlContentSecurityPolicy();
+        servedPolicy = ChannelServers.policyFor(this, guard.policy().htmlContentSecurityPolicy());
         installResourceInterception();
         navigate(WebView2Abi.ICoreWebView2.NAVIGATE, VIRTUAL_ORIGIN + path);
     }

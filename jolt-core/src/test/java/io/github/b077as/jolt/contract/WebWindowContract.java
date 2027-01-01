@@ -27,6 +27,7 @@ import org.junit.jupiter.api.TestInfo;
 import java.io.IOException;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
+import java.net.ServerSocket;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -447,6 +448,28 @@ public abstract class WebWindowContract {
         });
         assertTrue(echoed.isDone(), "the page never answered");
         assertArrayEquals(all, echoed.getNow(null));
+    }
+
+    @Test
+    public void aWindowWithAChannelMayConnectToThatPortOnly() throws IOException {
+        CompletableFuture<String> report = new CompletableFuture<>();
+        // something else on this machine that is really listening, as another program's server would be
+        try (ServerSocket other = new ServerSocket(0, 1, InetAddress.getLoopbackAddress())) {
+            runApp(30, app -> {
+                WebWindow window = app.createWindow(WindowOptions.defaults().withSize(400, 300));
+                window.openChannel("narrow");
+                window.onMessage(message -> {
+                    report.complete(message);
+                    window.close();
+                });
+                loadChannelPage(window, "let refused = '';"
+                        + "document.addEventListener('securitypolicyviolation', e => refused = e.violatedDirective);"
+                        // WebView2 only reports the refusal; WebKit may also throw it
+                        + "try { new WebSocket('ws://127.0.0.1:" + other.getLocalPort() + "/'); } catch (e) {}"
+                        + "setTimeout(() => jolt.postMessage(refused || 'allowed'), 1000);");
+            });
+        }
+        assertEquals("connect-src", report.getNow(null));
     }
 
     @Test

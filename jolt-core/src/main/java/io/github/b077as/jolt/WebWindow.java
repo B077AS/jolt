@@ -56,7 +56,7 @@ public interface WebWindow {
     default void loadResources(AppResources resources, RequestHandler handler, ResourceOptions options) {
         io.github.b077as.jolt.internal.ResourceService service =
                 new io.github.b077as.jolt.internal.ResourceService(resources, handler, options);
-        service.contentSecurityPolicy(() -> security().appContentSecurityPolicy());
+        service.contentSecurityPolicy(() -> io.github.b077as.jolt.internal.ChannelServers.policyFor(this, security().appContentSecurityPolicy()));
         if (this instanceof io.github.b077as.jolt.internal.NativeResourceHost host && host.loadResources(service)) {
             return;
         }
@@ -94,7 +94,7 @@ public interface WebWindow {
             throw new JoltException("cannot serve the app's files on port " + port, e);
         }
         onClosed(server::close);
-        server.contentSecurityPolicy(() -> security().appContentSecurityPolicy());
+        server.contentSecurityPolicy(() -> io.github.b077as.jolt.internal.ChannelServers.policyFor(this, security().appContentSecurityPolicy()));
         if (handler != null) {
             addInitScript(server.initScript());
         }

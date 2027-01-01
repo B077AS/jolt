@@ -56,7 +56,8 @@ public record SecurityPolicy(Set<String> trustedOrigins, boolean lockNavigation,
     public static final String APP_ORIGIN = "https://jolt.localhost";
 
     /**
-     * Everything but the script rule. {@code ws://127.0.0.1:*} is for {@link BinaryChannel}, which several features are
+     * Everything but the script rule. {@code ws://127.0.0.1:*} is for {@link BinaryChannel}: once a window has a channel, the
+     * documents served to it name that channel's port instead of {@code *}. Several features are
      * built on: {@link WebWindow#openChannel}, pop-out windows ({@link WebWindow#enableOpenWindow}, so also
      * {@code jolt.broadcast}), {@code jolt.saveAs} ({@link WebWindow#enableSaveAs}) and {@code jolt.notify}
      * ({@link WebWindow#enableNotifications}). The CSP standard lets a {@code ws:} source match {@code http:} too, and

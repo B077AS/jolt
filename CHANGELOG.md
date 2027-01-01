@@ -19,6 +19,11 @@ The latest version is the one on [Maven Central](https://central.sonatype.com/ar
   terminal with `onOpen`, and the TypeScript declarations include `jolt.terminal`. They work in a `JoltView` too.
 
 ### Fixed
+- **A page with a channel could connect to every local port.** The default Content-Security-Policy allows `ws://127.0.0.1:*`, because a
+  window's channel port is not known beforehand, so a page could also open WebSockets to other programs on this computer (on Linux, plain HTTP
+  too). Documents served to a window that has a channel (terminals, pop-outs, `jolt.saveAs` and `jolt.notify` use one) now allow that
+  channel's port only. A document loaded before the window's first channel keeps the wider source, so enable what you use before loading the
+  page. If your page connects to another local server of yours, name it: `withCspSource("connect-src", "ws://127.0.0.1:8080")`.
 - **Linux: `minimize()` on a hidden window.** On Wayland the window appeared and took the focus instead of being minimized. On X11 it was
   minimized but `isMinimized()` said `false`.
 - **Linux: `restore()` on a minimized window** did nothing; it now brings the window back, as on Windows.

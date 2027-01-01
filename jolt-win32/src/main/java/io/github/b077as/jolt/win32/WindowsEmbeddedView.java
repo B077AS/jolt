@@ -21,6 +21,7 @@ import io.github.b077as.jolt.Shortcut;
 import io.github.b077as.jolt.WindowClosedException;
 import io.github.b077as.jolt.WindowOptions;
 import io.github.b077as.jolt.internal.BridgeScript;
+import io.github.b077as.jolt.internal.ChannelServers;
 import io.github.b077as.jolt.internal.NativeResourceHost;
 import io.github.b077as.jolt.internal.PageCloseProtocol;
 import io.github.b077as.jolt.internal.PageGoneException;
@@ -1180,7 +1181,7 @@ final class WindowsEmbeddedView implements EmbeddedView, NativeResourceHost, io.
         served.put(path, html.getBytes(StandardCharsets.UTF_8));
         htmlDocument = path;
         htmlAlias = null;
-        servedPolicy = guard.policy().htmlContentSecurityPolicy();
+        servedPolicy = ChannelServers.policyFor(this, guard.policy().htmlContentSecurityPolicy());
         installResourceInterception();
         navigate(WebView2Abi.ICoreWebView2.NAVIGATE, VIRTUAL_ORIGIN + path);
     }
